@@ -71,6 +71,7 @@ class DeviceStateProvider(
                 signalStrength = readSignalStrength(),
                 cellularOperator = readCellularOperator(),
                 cellularOperators = readCellularOperators(),
+                cellularTechnology = readCellularTechnology(),
                 isAirplaneModeOn = readAirplaneMode(),
                 isBluetoothOn = readBluetoothEnabled(),
                 bluetoothName = readConnectedBluetoothDeviceName(),
@@ -194,7 +195,9 @@ class DeviceStateProvider(
         return try {
             val telephonyManager =
                 appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            when (telephonyManager?.signalStrength?.level ?: 0) {
+            val signalStrength = readDataTelephonyManager(telephonyManager)?.signalStrength
+                ?: telephonyManager?.signalStrength
+            when (signalStrength?.level ?: 0) {
                 in 4..Int.MAX_VALUE -> DeviceStatePayload.SIGNAL_HIGH
                 3 -> DeviceStatePayload.SIGNAL_MEDIUM
                 1, 2 -> DeviceStatePayload.SIGNAL_LOW
@@ -208,9 +211,82 @@ class DeviceStateProvider(
     private fun readCellularOperator(): String? = try {
         val telephonyManager =
             appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        telephonyManager?.networkOperatorName?.takeIf { it.isNotBlank() }
+        readDataTelephonyManager(telephonyManager)?.networkOperatorName?.takeIf { it.isNotBlank() }
+            ?: telephonyManager?.networkOperatorName?.takeIf { it.isNotBlank() }
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Current cellular radio access technology (RAT) for the data connection,
+     * e.g. "5G", "LTE", "HSPA", or `null` when it cannot be determined.
+     */
+    @SuppressLint("MissingPermission")
+    private fun readCellularTechnology(): String? = try {
+        if (!isPermissionGranted(Manifest.permission.READ_PHONE_STATE)) return null
+        val telephonyManager =
+            appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val dataManager = readDataTelephonyManager(telephonyManager) ?: telephonyManager
+            ?: return null
+        mapNetworkType(dataManager.dataNetworkType)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Maps a [TelephonyManager] data network-type constant to a stable label. */
+    @Suppress("DEPRECATION")
+    private fun mapNetworkType(networkType: Int): String? = when (networkType) {
+        TelephonyManager.NETWORK_TYPE_NR -> "5G"
+        TelephonyManager.NETWORK_TYPE_LTE -> "LTE"
+        TelephonyManager.NETWORK_TYPE_HSPAP -> "HSPA+"
+        TelephonyManager.NETWORK_TYPE_HSPA,
+        TelephonyManager.NETWORK_TYPE_HSDPA,
+        TelephonyManager.NETWORK_TYPE_HSUPA -> "HSPA"
+        TelephonyManager.NETWORK_TYPE_UMTS,
+        TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "UMTS"
+        TelephonyManager.NETWORK_TYPE_EVDO_0,
+        TelephonyManager.NETWORK_TYPE_EVDO_A,
+        TelephonyManager.NETWORK_TYPE_EVDO_B -> "EVDO"
+        TelephonyManager.NETWORK_TYPE_CDMA,
+        TelephonyManager.NETWORK_TYPE_1xRTT -> "CDMA"
+        TelephonyManager.NETWORK_TYPE_EHRPD -> "eHRPD"
+        TelephonyManager.NETWORK_TYPE_GPRS,
+        TelephonyManager.NETWORK_TYPE_EDGE,
+        TelephonyManager.NETWORK_TYPE_GSM -> "2G"
+        TelephonyManager.NETWORK_TYPE_IWLAN -> "WLAN"
+        TelephonyManager.NETWORK_TYPE_IDEN -> "iDEN"
+        else -> null
+    }
+
+    /**
+     * Returns the [TelephonyManager] scoped to the subscription currently
+     * carrying cellular data, or `null` when it cannot be resolved (missing
+     * permission, no data subscription, or no manager). Callers fall back to the
+     * default manager, preserving the previous single-SIM behavior.
+     *
+     * [SubscriptionManager.getDefaultDataSubscriptionId] (API 24+) and
+     * [SubscriptionManager.getActiveDataSubscriptionId] (API 30+) require
+     * [Manifest.permission.READ_PHONE_STATE]; without it we return `null` and
+     * let the caller keep using the default subscription.
+     */
+    @SuppressLint("MissingPermission")
+    private fun readDataTelephonyManager(defaultManager: TelephonyManager?): TelephonyManager? {
+        if (defaultManager == null) return null
+        if (!isPermissionGranted(Manifest.permission.READ_PHONE_STATE)) return null
+
+        val dataSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            SubscriptionManager.getActiveDataSubscriptionId()
+        } else {
+            SubscriptionManager.getDefaultDataSubscriptionId()
+        }
+
+        if (dataSubId == SubscriptionManager.INVALID_SUBSCRIPTION_ID ||
+            dataSubId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        ) {
+            return null
+        }
+
+        return defaultManager.createForSubscriptionId(dataSubId)
     }
 
     @SuppressLint("MissingPermission")

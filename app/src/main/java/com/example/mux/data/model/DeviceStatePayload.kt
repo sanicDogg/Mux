@@ -35,6 +35,9 @@ data class DeviceStatePayload(
     @SerialName("cellularOperators")
     val cellularOperators: List<String> = emptyList(),
 
+    @SerialName("cellularTechnology")
+    val cellularTechnology: String? = null,
+
     @SerialName("isAirplaneModeOn")
     val isAirplaneModeOn: Boolean = false,
 
