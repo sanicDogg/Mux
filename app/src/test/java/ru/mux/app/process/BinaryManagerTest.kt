@@ -47,7 +47,7 @@ class BinaryManagerTest {
 
     @Test
     fun `extractBinaryFromAssets extracts file and sets execution rights`() {
-        val binary = binaryManager.extractBinaryFromAssets("nginx", "nginx")
+        val binary = binaryManager.extractBinaryFromAssets("rclone", "rclone")
         assertTrue(binary.exists())
         assertTrue(binary.canExecute())
         assertTrue(binary.parentFile?.canExecute() == true)
@@ -56,7 +56,7 @@ class BinaryManagerTest {
     @Test
     fun `getBinaryFile prefers nativeLibraryDir file when present`() {
         val nativeLibFolder = tempFolder.newFolder("lib")
-        val nativeLibFile = File(nativeLibFolder, "libnginx.so").apply { writeText("mock binary") }
+        val nativeLibFile = File(nativeLibFolder, "librclone.so").apply { writeText("mock binary") }
 
         val bm = BinaryManager(
             filesDir = tempFolder.root,
@@ -64,8 +64,8 @@ class BinaryManagerTest {
             nativeLibraryDir = nativeLibFolder
         )
 
-        val resolved = bm.getBinaryFile("nginx")
+        val resolved = bm.getBinaryFile("rclone")
         assertEquals(nativeLibFile.absolutePath, resolved.absolutePath)
-        assertTrue(bm.isBinaryAvailable("nginx"))
+        assertTrue(bm.isBinaryAvailable("rclone"))
     }
 }

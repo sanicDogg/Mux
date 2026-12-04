@@ -8,8 +8,8 @@ import com.example.mux.data.repository.SettingsRepository
 import com.example.mux.data.repository.SettingsRepositoryImpl
 import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
-import com.example.mux.process.nginx.NginxConfigManager
-import com.example.mux.process.nginx.NginxProcessController
+import com.example.mux.process.rclone.RcloneConfigManager
+import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaProcessController
@@ -38,12 +38,17 @@ class MuxApplication : Application() {
         BinaryManager(this)
     }
 
-    val nginxConfigManager: NginxConfigManager by lazy {
-        NginxConfigManager(filesDir)
+    val rcloneConfigManager: RcloneConfigManager by lazy {
+        RcloneConfigManager(filesDir)
     }
 
-    val nginxProcessController: NginxProcessController by lazy {
-        NginxProcessController(nativeProcessManager, binaryManager, nginxConfigManager)
+    val rcloneProcessController: RcloneProcessController by lazy {
+        RcloneProcessController(
+            processManager = nativeProcessManager,
+            binaryManager = binaryManager,
+            configManager = rcloneConfigManager,
+            logRepository = processLogRepository,
+        )
     }
 
     val tunaProcessController: TunaProcessController by lazy {

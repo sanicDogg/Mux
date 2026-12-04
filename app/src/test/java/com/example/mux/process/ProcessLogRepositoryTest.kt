@@ -32,7 +32,7 @@ class ProcessLogRepositoryTest {
     @Test
     fun `addLog updates logs StateFlow and streams log`() = testScope.runTest {
         val entry = ProcessLogEntry(
-            processTag = ProcessTag.NGINX,
+            processTag = ProcessTag.RCLONE,
             source = LogSource.STDOUT,
             message = "Server started"
         )
@@ -42,7 +42,7 @@ class ProcessLogRepositoryTest {
         val logs = repository.logs.value
         assertEquals(1, logs.size)
         assertEquals("Server started", logs.first().message)
-        assertEquals(ProcessTag.NGINX, logs.first().processTag)
+        assertEquals(ProcessTag.RCLONE, logs.first().processTag)
 
         val streamed = repository.logStream.first()
         assertEquals("Server started", streamed.message)
@@ -66,24 +66,24 @@ class ProcessLogRepositoryTest {
 
     @Test
     fun `getLogsForProcess filters logs correctly`() {
-        repository.addLog(ProcessTag.NGINX, LogSource.STDOUT, "Nginx log")
+        repository.addLog(ProcessTag.RCLONE, LogSource.STDOUT, "Rclone log")
         repository.addLog(ProcessTag.TUNA, LogSource.STDERR, "Tuna error")
-        repository.addLog(ProcessTag.NGINX, LogSource.STDERR, "Nginx error")
+        repository.addLog(ProcessTag.RCLONE, LogSource.STDERR, "Rclone error")
 
-        val nginxLogs = repository.getLogsForProcess(ProcessTag.NGINX)
+        val rcloneLogs = repository.getLogsForProcess(ProcessTag.RCLONE)
         val tunaLogs = repository.getLogsForProcess(ProcessTag.TUNA)
 
-        assertEquals(2, nginxLogs.size)
+        assertEquals(2, rcloneLogs.size)
         assertEquals(1, tunaLogs.size)
         assertEquals("Tuna error", tunaLogs.first().message)
     }
 
     @Test
     fun `clearLogs removes targeted process logs or all logs`() {
-        repository.addLog(ProcessTag.NGINX, LogSource.STDOUT, "Nginx log")
+        repository.addLog(ProcessTag.RCLONE, LogSource.STDOUT, "Rclone log")
         repository.addLog(ProcessTag.TUNA, LogSource.STDOUT, "Tuna log")
 
-        repository.clearLogs(ProcessTag.NGINX)
+        repository.clearLogs(ProcessTag.RCLONE)
         assertEquals(1, repository.logs.value.size)
         assertEquals(ProcessTag.TUNA, repository.logs.value.first().processTag)
 

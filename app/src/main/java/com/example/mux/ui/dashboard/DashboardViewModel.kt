@@ -9,7 +9,7 @@ import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
-import com.example.mux.process.nginx.NginxProcessController
+import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunaProcessController
@@ -22,10 +22,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LogSourceFilter { ALL, STDOUT, STDERR }
-enum class LogTagFilter { ALL, NGINX, TUNA }
+enum class LogTagFilter { ALL, RCLONE, TUNA }
 
 data class DashboardUiState(
-    val nginxStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.NGINX, isRunning = false),
+    val rcloneStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
     val tunaStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
     val sourceFilter: LogSourceFilter = LogSourceFilter.ALL,
     val tagFilter: LogTagFilter = LogTagFilter.ALL,
@@ -35,7 +35,7 @@ data class DashboardUiState(
 
 class DashboardViewModel(
     private val nativeProcessManager: NativeProcessManager,
-    private val nginxProcessController: NginxProcessController,
+    private val rcloneProcessController: RcloneProcessController,
     private val tunaProcessController: TunaProcessController,
     private val processLogRepository: ProcessLogRepository,
 ) : ViewModel() {
@@ -52,11 +52,11 @@ class DashboardViewModel(
         _isAutoScrollEnabled,
         _statusMessage,
     ) { statuses, sourceFilter, tagFilter, isAutoScroll, statusMessage ->
-        val nginxStatus = statuses[ProcessTag.NGINX] ?: ProcessStatus(tag = ProcessTag.NGINX, isRunning = false)
+        val rcloneStatus = statuses[ProcessTag.RCLONE] ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false)
         val tunaStatus = statuses[ProcessTag.TUNA] ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false)
 
         DashboardUiState(
-            nginxStatus = nginxStatus,
+            rcloneStatus = rcloneStatus,
             tunaStatus = tunaStatus,
             sourceFilter = sourceFilter,
             tagFilter = tagFilter,
@@ -82,7 +82,7 @@ class DashboardViewModel(
             }
             val matchTag = when (tagFilter) {
                 LogTagFilter.ALL -> true
-                LogTagFilter.NGINX -> entry.processTag == ProcessTag.NGINX
+                LogTagFilter.RCLONE -> entry.processTag == ProcessTag.RCLONE
                 LogTagFilter.TUNA -> entry.processTag == ProcessTag.TUNA
             }
             matchSource && matchTag
@@ -93,24 +93,24 @@ class DashboardViewModel(
         initialValue = emptyList(),
     )
 
-    fun startNginx() {
+    fun startRclone() {
         viewModelScope.launch {
-            val result = nginxProcessController.startServer()
+            val result = rcloneProcessController.startServer()
             if (result.isFailure) {
-                _statusMessage.value = "Failed to start Nginx: ${result.exceptionOrNull()?.message}"
+                _statusMessage.value = "Failed to start SFTP server: ${result.exceptionOrNull()?.message}"
             } else {
-                _statusMessage.value = "Nginx process started."
+                _statusMessage.value = "SFTP server started."
             }
         }
     }
 
-    fun stopNginx() {
+    fun stopRclone() {
         viewModelScope.launch {
-            val success = nginxProcessController.stopServer()
+            val success = rcloneProcessController.stopServer()
             if (!success) {
-                _statusMessage.value = "Failed to stop Nginx"
+                _statusMessage.value = "Failed to stop SFTP server"
             } else {
-                _statusMessage.value = "Nginx process stopped."
+                _statusMessage.value = "SFTP server stopped."
             }
         }
     }
@@ -168,7 +168,7 @@ class DashboardViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return DashboardViewModel(
                 nativeProcessManager = app.nativeProcessManager,
-                nginxProcessController = app.nginxProcessController,
+                rcloneProcessController = app.rcloneProcessController,
                 tunaProcessController = app.tunaProcessController,
                 processLogRepository = app.processLogRepository,
             ) as T

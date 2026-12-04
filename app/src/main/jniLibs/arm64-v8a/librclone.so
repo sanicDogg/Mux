@@ -1,0 +1,4 @@
+#!/bin/sh
+echo '[rclone] Serving local directory over SFTP...'
+echo '[rclone] Using VFS cache mode: off'
+echo '[rclone] SFTP server listening on :2022'

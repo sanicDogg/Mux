@@ -42,7 +42,7 @@ class NativeProcessManagerTest {
 
     @Test
     fun `isProcessRunning returns false for non-existent process`() {
-        assertFalse(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
     }
 
     @Test
@@ -61,52 +61,52 @@ class NativeProcessManagerTest {
     @Test
     fun `stopProcess terminates running process`() = testScope.runTest {
         val command = listOf("sleep", "10")
-        processManager.startProcess(ProcessTag.NGINX, command)
+        processManager.startProcess(ProcessTag.RCLONE, command)
 
-        assertTrue(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
 
-        val stopped = processManager.stopProcess(ProcessTag.NGINX)
+        val stopped = processManager.stopProcess(ProcessTag.RCLONE)
         assertTrue(stopped)
 
         Thread.sleep(200)
-        assertFalse(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
     }
 
     @Test
     fun `stopAllProcesses terminates all active processes`() = testScope.runTest {
-        processManager.startProcess(ProcessTag.NGINX, listOf("sleep", "10"))
+        processManager.startProcess(ProcessTag.RCLONE, listOf("sleep", "10"))
         processManager.startProcess(ProcessTag.TUNA, listOf("sleep", "10"))
 
-        assertTrue(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
         assertTrue(processManager.isProcessRunning(ProcessTag.TUNA))
 
         processManager.stopAllProcesses()
         Thread.sleep(200)
 
-        assertFalse(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
         assertFalse(processManager.isProcessRunning(ProcessTag.TUNA))
     }
 
     @Test
     fun `startProcess falls back gracefully to SimulatedProcess when binary execution fails`() = testScope.runTest {
-        val invalidCommand = listOf("/nonexistent/path/to/nginx", "-c", "nginx.conf")
+        val invalidCommand = listOf("/nonexistent/path/to/rclone", "serve", "sftp", "/tmp")
 
-        val result = processManager.startProcess(ProcessTag.NGINX, invalidCommand)
+        val result = processManager.startProcess(ProcessTag.RCLONE, invalidCommand)
         assertTrue(result.isSuccess)
-        assertTrue(processManager.isProcessRunning(ProcessTag.NGINX))
+        assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
 
-        var logs = logRepository.getLogsForProcess(ProcessTag.NGINX)
+        var logs = logRepository.getLogsForProcess(ProcessTag.RCLONE)
         var attempts = 0
-        while (logs.none { it.message.contains("[nginx] Starting worker process on port 8080...") } && attempts < 20) {
+        while (logs.none { it.message.contains("[rclone] SFTP server listening on :2022") } && attempts < 20) {
             Thread.sleep(100)
             attempts++
-            logs = logRepository.getLogsForProcess(ProcessTag.NGINX)
+            logs = logRepository.getLogsForProcess(ProcessTag.RCLONE)
         }
 
-        assertTrue(logs.any { it.message.contains("[nginx] Starting worker process on port 8080...") })
+        assertTrue(logs.any { it.message.contains("[rclone] SFTP server listening on :2022") })
 
-        processManager.stopProcess(ProcessTag.NGINX)
-        assertFalse(processManager.isProcessRunning(ProcessTag.NGINX))
+        processManager.stopProcess(ProcessTag.RCLONE)
+        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
     }
 
     @Test

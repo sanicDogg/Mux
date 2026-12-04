@@ -238,10 +238,10 @@ class NativeProcessManager(
 
         val stdoutJob = coroutineScope.launch(Dispatchers.IO) {
             val simulatedLogs = when (tag) {
-                ProcessTag.NGINX -> listOf(
-                    "[nginx] Starting worker process on port 8080...",
-                    "[nginx] Configuration loaded successfully.",
-                    "[nginx] Ready for connections."
+                ProcessTag.RCLONE -> listOf(
+                    "[rclone] Serving local directory over SFTP...",
+                    "[rclone] Using VFS cache mode: off",
+                    "[rclone] SFTP server listening on :2022"
                 )
                 ProcessTag.TUNA -> listOf(
                     "[tuna] Connecting to tuna server...",

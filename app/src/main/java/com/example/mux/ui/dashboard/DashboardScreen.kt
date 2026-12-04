@@ -46,8 +46,8 @@ fun DashboardScreen(
     }
 
     // Creating stable lambdas for the content
-    val onStartNginx = remember { { viewModel.startNginx() } }
-    val onStopNginx = remember { { viewModel.stopNginx() } }
+    val onStartRclone = remember { { viewModel.startRclone() } }
+    val onStopRclone = remember { { viewModel.stopRclone() } }
     val onStartTuna = remember { { viewModel.startTuna(TunaConfig()) } }
     val onStopTuna = remember { { viewModel.stopTuna() } }
 
@@ -63,14 +63,14 @@ fun DashboardScreen(
     } }
 
     DashboardContent(
-        nginxStatus = state.nginxStatus,
+        rcloneStatus = state.rcloneStatus,
         tunaStatus = state.tunaStatus,
         logs = logs,
         sourceFilter = state.sourceFilter,
         tagFilter = state.tagFilter,
         isAutoScrollEnabled = state.isAutoScrollEnabled,
-        onStartNginx = onStartNginx,
-        onStopNginx = onStopNginx,
+        onStartRclone = onStartRclone,
+        onStopRclone = onStopRclone,
         onStartTuna = onStartTuna,
         onStopTuna = onStopTuna,
         onSourceFilterSelected = onSourceFilterSelected,
@@ -84,14 +84,14 @@ fun DashboardScreen(
 
 @Composable
 fun DashboardContent(
-    nginxStatus: ProcessStatus,
+    rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
     logs: List<ProcessLogEntry>,
     sourceFilter: LogSourceFilter,
     tagFilter: LogTagFilter,
     isAutoScrollEnabled: Boolean,
-    onStartNginx: () -> Unit,
-    onStopNginx: () -> Unit,
+    onStartRclone: () -> Unit,
+    onStopRclone: () -> Unit,
     onStartTuna: () -> Unit,
     onStopTuna: () -> Unit,
     onSourceFilterSelected: (LogSourceFilter) -> Unit,
@@ -113,11 +113,11 @@ fun DashboardContent(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             ProcessStatusCard(
-                title = "Nginx Web Server",
-                status = nginxStatus,
-                subtitle = "Port 8080 • Web Root active",
-                onStartClick = onStartNginx,
-                onStopClick = onStopNginx,
+                title = "SFTP Server",
+                status = rcloneStatus,
+                subtitle = "rclone serve sftp • Port 2022",
+                onStartClick = onStartRclone,
+                onStopClick = onStopRclone,
                 modifier = Modifier.weight(1f)
             )
 
@@ -154,19 +154,19 @@ fun DashboardContent(
 fun DashboardScreenPreview() {
     MuxTheme {
         DashboardContent(
-            nginxStatus = ProcessStatus(tag = ProcessTag.NGINX, isRunning = true, pid = 4321),
+            rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
             tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
             logs = listOf(
-                ProcessLogEntry(processTag = ProcessTag.NGINX, source = LogSource.STDOUT, message = "[SYSTEM] Started process NGINX (PID: 4321)"),
-                ProcessLogEntry(processTag = ProcessTag.NGINX, source = LogSource.STDOUT, message = "2026/08/27 10:00:00 [info] 4321#0: nginx/1.24.0 started"),
+                ProcessLogEntry(processTag = ProcessTag.RCLONE, source = LogSource.STDOUT, message = "[SYSTEM] Started process RCLONE (PID: 4321)"),
+                ProcessLogEntry(processTag = ProcessTag.RCLONE, source = LogSource.STDOUT, message = "2026/08/27 10:00:00 INFO  : rclone serve sftp: serving local directory"),
                 ProcessLogEntry(processTag = ProcessTag.TUNA, source = LogSource.STDERR, message = "[SYSTEM] Failed to start tunnel")
             ),
             sourceFilter = LogSourceFilter.ALL,
             tagFilter = LogTagFilter.ALL,
             isAutoScrollEnabled = true,
-            onStartNginx = {},
+            onStartRclone = {},
             onStartTuna = {},
-            onStopNginx = {},
+            onStopRclone = {},
             onStopTuna = {},
             onSourceFilterSelected = {},
             onTagFilterSelected = {},

@@ -4,8 +4,8 @@ import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessTag
-import com.example.mux.process.nginx.NginxConfigManager
-import com.example.mux.process.nginx.NginxProcessController
+import com.example.mux.process.rclone.RcloneConfigManager
+import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.tuna.TunaProcessController
 import com.example.mux.ui.dashboard.DashboardViewModel
@@ -37,7 +37,7 @@ class DashboardViewModelTest {
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var processLogRepository: DefaultProcessLogRepository
     private lateinit var nativeProcessManager: NativeProcessManager
-    private lateinit var nginxProcessController: NginxProcessController
+    private lateinit var rcloneProcessController: RcloneProcessController
     private lateinit var tunaProcessController: TunaProcessController
     private lateinit var viewModel: DashboardViewModel
 
@@ -48,14 +48,19 @@ class DashboardViewModelTest {
         nativeProcessManager = NativeProcessManager(processLogRepository)
 
         val binaryManager = BinaryManager(tempFolder.root)
-        val nginxConfigManager = NginxConfigManager(tempFolder.root)
+        val rcloneConfigManager = RcloneConfigManager(tempFolder.root)
 
-        nginxProcessController = NginxProcessController(nativeProcessManager, binaryManager, nginxConfigManager)
+        rcloneProcessController = RcloneProcessController(
+            processManager = nativeProcessManager,
+            binaryManager = binaryManager,
+            configManager = rcloneConfigManager,
+            logRepository = processLogRepository,
+        )
         tunaProcessController = TunaProcessController(nativeProcessManager, binaryManager, processLogRepository)
 
         viewModel = DashboardViewModel(
             nativeProcessManager = nativeProcessManager,
-            nginxProcessController = nginxProcessController,
+            rcloneProcessController = rcloneProcessController,
             tunaProcessController = tunaProcessController,
             processLogRepository = processLogRepository,
         )
@@ -72,7 +77,7 @@ class DashboardViewModelTest {
         val logsCollectJob = backgroundScope.launch { viewModel.filteredLogs.collect() }
         val state = viewModel.uiState.value
         val logs = viewModel.filteredLogs.value
-        assertFalse(state.nginxStatus.isRunning)
+        assertFalse(state.rcloneStatus.isRunning)
         assertFalse(state.tunaStatus.isRunning)
         assertTrue(logs.isEmpty())
         assertTrue(state.isAutoScrollEnabled)
@@ -87,15 +92,15 @@ class DashboardViewModelTest {
         val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
         val logsCollectJob = backgroundScope.launch { viewModel.filteredLogs.collect() }
 
-        processLogRepository.addLog(ProcessTag.NGINX, LogSource.STDOUT, "Nginx stdout message")
+        processLogRepository.addLog(ProcessTag.RCLONE, LogSource.STDOUT, "Rclone stdout message")
         processLogRepository.addLog(ProcessTag.TUNA, LogSource.STDERR, "Tuna stderr message")
 
         viewModel.setSourceFilter(LogSourceFilter.STDOUT)
-        viewModel.setTagFilter(LogTagFilter.NGINX)
+        viewModel.setTagFilter(LogTagFilter.RCLONE)
 
         val filteredLogs = viewModel.filteredLogs.value
         assertEquals(1, filteredLogs.size)
-        assertEquals("Nginx stdout message", filteredLogs[0].message)
+        assertEquals("Rclone stdout message", filteredLogs[0].message)
         collectJob.cancel()
         logsCollectJob.cancel()
     }
@@ -105,7 +110,7 @@ class DashboardViewModelTest {
         val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
         val logsCollectJob = backgroundScope.launch { viewModel.filteredLogs.collect() }
 
-        processLogRepository.addLog(ProcessTag.NGINX, LogSource.STDOUT, "Message 1")
+        processLogRepository.addLog(ProcessTag.RCLONE, LogSource.STDOUT, "Message 1")
 
         viewModel.toggleAutoScroll()
         assertFalse(viewModel.uiState.value.isAutoScrollEnabled)
@@ -121,11 +126,11 @@ class DashboardViewModelTest {
         val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
         val logsCollectJob = backgroundScope.launch { viewModel.filteredLogs.collect() }
 
-        processLogRepository.addLog(ProcessTag.NGINX, LogSource.STDOUT, "Server running")
+        processLogRepository.addLog(ProcessTag.RCLONE, LogSource.STDOUT, "Server running")
 
         val formattedText = viewModel.getFormattedLogsText()
         assertTrue(formattedText.contains("Server running"))
-        assertTrue(formattedText.contains("NGINX"))
+        assertTrue(formattedText.contains("RCLONE"))
         collectJob.cancel()
         logsCollectJob.cancel()
     }

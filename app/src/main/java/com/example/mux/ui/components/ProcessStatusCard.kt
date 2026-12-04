@@ -166,9 +166,9 @@ fun ProcessStatusCardPreview() {
     MuxTheme {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ProcessStatusCard(
-                title = "Nginx Web Server",
-                status = ProcessStatus(tag = ProcessTag.NGINX, isRunning = true, pid = 12345),
-                subtitle = "Port 8080 • Root /data/user/0/.../html",
+                title = "SFTP Server",
+                status = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 12345),
+                subtitle = "rclone serve sftp • Port 2022",
                 onStartClick = {},
                 onStopClick = {}
             )

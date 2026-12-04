@@ -1,7 +1,7 @@
 package ru.mux.app.process.model
 
 enum class ProcessTag {
-    NGINX,
+    RCLONE,
     TUNA,
     CUSTOM
 }

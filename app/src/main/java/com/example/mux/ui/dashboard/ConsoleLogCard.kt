@@ -191,7 +191,7 @@ fun TerminalLogViewArea(
 
 private val SystemLogColor = Color(0xFFFFD54F)
 private val ErrorLogColor = Color(0xFFFF8A65)
-private val NginxLogColor = Color(0xFF81C784)
+private val RcloneLogColor = Color(0xFF81C784)
 private val TunaLogColor = Color(0xFF4FC3F7)
 private val DefaultLogColor = Color(0xFFE0E0E0)
 
@@ -200,7 +200,7 @@ fun LogItemRow(entry: ProcessLogEntry) {
     val textColor = when {
         entry.message.startsWith("[SYSTEM]") -> SystemLogColor
         entry.source == LogSource.STDERR -> ErrorLogColor
-        entry.processTag == ProcessTag.NGINX -> NginxLogColor
+        entry.processTag == ProcessTag.RCLONE -> RcloneLogColor
         entry.processTag == ProcessTag.TUNA -> TunaLogColor
         else -> DefaultLogColor
     }
