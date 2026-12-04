@@ -53,8 +53,6 @@ import com.example.mux.ui.notifications.fast.FastNotificationScreen
 import com.example.mux.ui.notifications.fast.FastNotificationViewModel
 import com.example.mux.ui.settings.SettingsScreen
 import com.example.mux.ui.settings.SettingsViewModel
-import com.example.mux.ui.webserver.NginxConfigViewModel
-import com.example.mux.ui.webserver.WebServerConfigScreen
 import kotlinx.coroutines.launch
 
 @Composable
@@ -203,10 +201,6 @@ private fun MuxScreenContent(
         MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(
             viewModel = viewModel(factory = FastNotificationViewModel.Factory()),
             isNotificationListenerGranted = isNotificationListenerGranted,
-            snackbarHostState = snackbarHostState
-        )
-        MuxDestination.WEB_SERVER -> WebServerConfigScreen(
-            viewModel = viewModel(factory = NginxConfigViewModel.Factory()),
             snackbarHostState = snackbarHostState
         )
         MuxDestination.DEVICE_STATE -> DeviceStateScreen(
