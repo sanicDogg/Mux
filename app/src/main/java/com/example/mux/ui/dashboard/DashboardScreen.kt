@@ -34,6 +34,7 @@ import com.example.mux.ui.theme.spacing
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
+    onOpenTerminalInspector: () -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null
 ) {
@@ -71,6 +72,7 @@ fun DashboardScreen(
             clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, text))
             Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
         },
+        onOpenTerminalInspector = onOpenTerminalInspector,
         modifier = modifier
     )
 }
@@ -92,9 +94,12 @@ fun DashboardContent(
     onToggleAutoScroll: () -> Unit,
     onClearLogs: () -> Unit,
     onCopyLogs: () -> Unit,
+    onOpenTerminalInspector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = MaterialTheme.spacing
+    // The dashboard is constrained to the available screen height: status cards
+    // take their intrinsic size and the console card fills the remaining space.
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -151,6 +156,7 @@ fun DashboardContent(
             onToggleAutoScroll = onToggleAutoScroll,
             onClearLogs = onClearLogs,
             onCopyLogs = onCopyLogs,
+            onOpenInspector = onOpenTerminalInspector,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -202,7 +208,8 @@ private fun DashboardScreenPreview() {
             onTagFilterSelected = {},
             onToggleAutoScroll = {},
             onClearLogs = {},
-            onCopyLogs = {}
+            onCopyLogs = {},
+            onOpenTerminalInspector = {}
         )
     }
 }

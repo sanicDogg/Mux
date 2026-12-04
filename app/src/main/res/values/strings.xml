@@ -11,6 +11,7 @@
     <string name="title_notifications_fast">Notifications</string>
     <string name="title_device_state">Device State</string>
     <string name="title_settings">Settings</string>
+    <string name="title_terminal_inspector">Terminal Inspector</string>
     <string name="search_placeholder">Search by App, Title, Package, or ID…</string>
     <string name="listener_active">Listener Active</string>
     <string name="listener_disconnected">Listener Disconnected</string>
@@ -104,6 +105,7 @@
     <string name="acc_autoscroll">Autoscroll</string>
     <string name="acc_copy_logs">Copy logs</string>
     <string name="acc_clear_console_logs">Clear logs</string>
+    <string name="acc_open_terminal_inspector">Open Terminal Inspector</string>
 
     <!-- Permission banner -->
     <string name="permission_banner_title">Notification Listener Access Required</string>

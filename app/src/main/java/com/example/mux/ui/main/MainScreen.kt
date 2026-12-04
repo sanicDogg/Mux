@@ -1,5 +1,6 @@
 package com.example.mux.ui.main
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,7 @@ import androidx.window.core.layout.WindowWidthSizeClass
 import com.example.mux.R
 import com.example.mux.ui.dashboard.DashboardScreen
 import com.example.mux.ui.dashboard.DashboardViewModel
+import com.example.mux.ui.dashboard.TerminalInspectorScreen
 import com.example.mux.ui.devicestate.DeviceStateScreen
 import com.example.mux.ui.devicestate.DeviceStateViewModel
 import com.example.mux.ui.notifications.fast.FastNotificationScreen
@@ -70,8 +73,12 @@ fun MainScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val destinations = remember { MuxDestination.entries }
+    val destinations = remember { MuxDestination.primaryEntries }
     val latestOnAction by rememberUpdatedState(onAction)
+    // Hoisted once for the whole shell so Dashboard and Terminal Inspector share
+    // the same log/filter/autoscroll state across navigation.
+    val dashboardViewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory())
+    val isTerminalInspectorOpen = currentDestination == MuxDestination.TERMINAL_INSPECTOR
 
     LaunchedEffect(currentDestination) {
         latestOnAction(MainAction.CheckNotificationListener)
@@ -79,10 +86,13 @@ fun MainScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         latestOnAction(MainAction.CheckNotificationListener)
     }
+    BackHandler(enabled = isTerminalInspectorOpen) {
+        onAction(MainAction.Navigate(MuxDestination.DASHBOARD))
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = isCompact,
+        gesturesEnabled = isCompact && !isTerminalInspectorOpen,
         drawerContent = {
             if (isCompact) {
                 AppDrawerContent(destinations, currentDestination) { destination ->
@@ -102,6 +112,7 @@ fun MainScreen(
                 isCompact = isCompact,
                 snackbarHostState = snackbarHostState,
                 isNotificationListenerGranted = uiState.isNotificationListenerGranted,
+                dashboardViewModel = dashboardViewModel,
                 onOpenMenu = { scope.launch { drawerState.open() } },
                 onNavigate = { onAction(MainAction.Navigate(it)) },
                 modifier = if (isCompact) Modifier else Modifier.weight(1f)
@@ -118,10 +129,12 @@ private fun AppScaffold(
     isCompact: Boolean,
     snackbarHostState: SnackbarHostState,
     isNotificationListenerGranted: Boolean,
+    dashboardViewModel: DashboardViewModel,
     onOpenMenu: () -> Unit,
     onNavigate: (MuxDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDetail = !destination.isPrimary
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,8 +142,13 @@ private fun AppScaffold(
             TopAppBar(
                 title = { Text(stringResource(destination.titleRes), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    if (isCompact) IconButton(onClick = onOpenMenu) {
-                        Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.acc_open_menu))
+                    when {
+                        isDetail -> IconButton(onClick = { onNavigate(MuxDestination.DASHBOARD) }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
+                        }
+                        isCompact -> IconButton(onClick = onOpenMenu) {
+                            Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.acc_open_menu))
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -142,7 +160,8 @@ private fun AppScaffold(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (isCompact) AppNavigationBar(destinations, destination, onNavigate)
+            // Detail destinations reclaim the bottom bar height on compact devices.
+            if (isCompact && !isDetail) AppNavigationBar(destinations, destination, onNavigate)
         }
     ) { innerPadding ->
         // The shell is the single owner of scaffold and IME insets for every screen.
@@ -155,7 +174,7 @@ private fun AppScaffold(
                 .imePadding(),
             label = "Screen Transition"
         ) { dest ->
-            MuxScreenContent(dest, isNotificationListenerGranted, snackbarHostState, onNavigate)
+            MuxScreenContent(dest, isNotificationListenerGranted, snackbarHostState, dashboardViewModel, onNavigate)
         }
     }
 }
@@ -165,10 +184,19 @@ private fun MuxScreenContent(
     destination: MuxDestination,
     isNotificationListenerGranted: Boolean,
     snackbarHostState: SnackbarHostState,
+    dashboardViewModel: DashboardViewModel,
     onNavigate: (MuxDestination) -> Unit
 ) {
     when (destination) {
-        MuxDestination.DASHBOARD -> DashboardScreen(viewModel(factory = DashboardViewModel.Factory()), snackbarHostState = snackbarHostState)
+        MuxDestination.DASHBOARD -> DashboardScreen(
+            viewModel = dashboardViewModel,
+            onOpenTerminalInspector = { onNavigate(MuxDestination.TERMINAL_INSPECTOR) },
+            snackbarHostState = snackbarHostState
+        )
+        MuxDestination.TERMINAL_INSPECTOR -> TerminalInspectorScreen(
+            viewModel = dashboardViewModel,
+            snackbarHostState = snackbarHostState
+        )
         MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(viewModel(factory = FastNotificationViewModel.Factory()), isNotificationListenerGranted, snackbarHostState = snackbarHostState)
         MuxDestination.DEVICE_STATE -> DeviceStateScreen(viewModel(factory = DeviceStateViewModel.Factory()), snackbarHostState = snackbarHostState)
         MuxDestination.SETTINGS -> SettingsScreen(

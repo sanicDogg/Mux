@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,19 +61,11 @@ fun ConsoleLogCard(
     onToggleAutoScroll: () -> Unit,
     onClearLogs: () -> Unit,
     onCopyLogs: () -> Unit,
+    onOpenInspector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val spacing = MaterialTheme.spacing
-    val muxColors = MaterialTheme.muxColors
-    val autoScrollLabel = stringResource(R.string.acc_autoscroll)
-    val enabledState = stringResource(R.string.state_enabled)
-    val disabledState = stringResource(R.string.state_disabled)
-    val allLabel = stringResource(R.string.filter_all)
-    val stdoutLabel = stringResource(R.string.filter_stdout)
-    val stderrLabel = stringResource(R.string.filter_stderr)
-    val rcloneLabel = stringResource(R.string.tag_rclone)
-    val tunaLabel = stringResource(R.string.tag_tuna)
 
     Card(
         modifier = modifier,
@@ -97,58 +90,21 @@ fun ConsoleLogCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconToggleButton(
-                        checked = isAutoScrollEnabled,
-                        onCheckedChange = { onToggleAutoScroll() },
-                        modifier = Modifier.semantics {
-                            contentDescription = autoScrollLabel
-                            stateDescription = if (isAutoScrollEnabled) enabledState else disabledState
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerticalAlignBottom,
-                            contentDescription = null,
-                            tint = if (isAutoScrollEnabled) MaterialTheme.colorScheme.primary else muxColors.stopped
-                        )
-                    }
-                    IconButton(onClick = onCopyLogs) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.acc_copy_logs))
-                    }
-                    IconButton(onClick = onClearLogs) {
-                        Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.acc_clear_console_logs))
-                    }
-                }
+                ConsoleActions(
+                    isAutoScrollEnabled = isAutoScrollEnabled,
+                    onToggleAutoScroll = onToggleAutoScroll,
+                    onCopyLogs = onCopyLogs,
+                    onClearLogs = onClearLogs,
+                    onOpenInspector = onOpenInspector
+                )
             }
 
-            FilterRow(label = stringResource(R.string.console_source_label)) {
-                FilterChipGroup(
-                    options = LogSourceFilter.entries,
-                    selectedOption = sourceFilter,
-                    onOptionSelected = onSourceFilterSelected,
-                    labelProvider = {
-                        when (it) {
-                            LogSourceFilter.ALL -> allLabel
-                            LogSourceFilter.STDOUT -> stdoutLabel
-                            LogSourceFilter.STDERR -> stderrLabel
-                        }
-                    }
-                )
-            }
-            FilterRow(label = stringResource(R.string.console_tag_label)) {
-                FilterChipGroup(
-                    options = LogTagFilter.entries,
-                    selectedOption = tagFilter,
-                    onOptionSelected = onTagFilterSelected,
-                    labelProvider = {
-                        when (it) {
-                            LogTagFilter.ALL -> allLabel
-                            LogTagFilter.RCLONE -> rcloneLabel
-                            LogTagFilter.TUNA -> tunaLabel
-                        }
-                    }
-                )
-            }
+            ConsoleFilterControls(
+                sourceFilter = sourceFilter,
+                tagFilter = tagFilter,
+                onSourceFilterSelected = onSourceFilterSelected,
+                onTagFilterSelected = onTagFilterSelected
+            )
 
             TerminalLogViewArea(
                 logs = logs,
@@ -157,6 +113,100 @@ fun ConsoleLogCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+            )
+        }
+    }
+}
+
+/**
+ * Shared console action row used by the dashboard card and the full-height
+ * Terminal Inspector so both surfaces expose identical controls.
+ */
+@Composable
+fun ConsoleActions(
+    isAutoScrollEnabled: Boolean,
+    onToggleAutoScroll: () -> Unit,
+    onCopyLogs: () -> Unit,
+    onClearLogs: () -> Unit,
+    onOpenInspector: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val autoScrollLabel = stringResource(R.string.acc_autoscroll)
+    val enabledState = stringResource(R.string.state_enabled)
+    val disabledState = stringResource(R.string.state_disabled)
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        IconToggleButton(
+            checked = isAutoScrollEnabled,
+            onCheckedChange = { onToggleAutoScroll() },
+            modifier = Modifier.semantics {
+                contentDescription = autoScrollLabel
+                stateDescription = if (isAutoScrollEnabled) enabledState else disabledState
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VerticalAlignBottom,
+                contentDescription = null,
+                tint = if (isAutoScrollEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.muxColors.stopped
+            )
+        }
+        IconButton(onClick = onCopyLogs) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.acc_copy_logs))
+        }
+        IconButton(onClick = onClearLogs) {
+            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.acc_clear_console_logs))
+        }
+        if (onOpenInspector != null) {
+            IconButton(onClick = onOpenInspector) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = stringResource(R.string.acc_open_terminal_inspector))
+            }
+        }
+    }
+}
+
+/**
+ * Shared source/tag filter controls. Compact enough to sit above a weighted
+ * terminal without introducing any extra scrolling container.
+ */
+@Composable
+fun ConsoleFilterControls(
+    sourceFilter: LogSourceFilter,
+    tagFilter: LogTagFilter,
+    onSourceFilterSelected: (LogSourceFilter) -> Unit,
+    onTagFilterSelected: (LogTagFilter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val allLabel = stringResource(R.string.filter_all)
+    val stdoutLabel = stringResource(R.string.filter_stdout)
+    val stderrLabel = stringResource(R.string.filter_stderr)
+    val rcloneLabel = stringResource(R.string.tag_rclone)
+    val tunaLabel = stringResource(R.string.tag_tuna)
+    Column(modifier = modifier.fillMaxWidth()) {
+        FilterRow(label = stringResource(R.string.console_source_label)) {
+            FilterChipGroup(
+                options = LogSourceFilter.entries,
+                selectedOption = sourceFilter,
+                onOptionSelected = onSourceFilterSelected,
+                labelProvider = {
+                    when (it) {
+                        LogSourceFilter.ALL -> allLabel
+                        LogSourceFilter.STDOUT -> stdoutLabel
+                        LogSourceFilter.STDERR -> stderrLabel
+                    }
+                }
+            )
+        }
+        FilterRow(label = stringResource(R.string.console_tag_label)) {
+            FilterChipGroup(
+                options = LogTagFilter.entries,
+                selectedOption = tagFilter,
+                onOptionSelected = onTagFilterSelected,
+                labelProvider = {
+                    when (it) {
+                        LogTagFilter.ALL -> allLabel
+                        LogTagFilter.RCLONE -> rcloneLabel
+                        LogTagFilter.TUNA -> tunaLabel
+                    }
+                }
             )
         }
     }
@@ -274,6 +324,7 @@ private fun ConsoleLogCardPreview() {
             onToggleAutoScroll = {},
             onClearLogs = {},
             onCopyLogs = {},
+            onOpenInspector = {},
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin)
         )
     }
@@ -293,6 +344,7 @@ private fun EmptyConsoleLogCardPreview() {
             onToggleAutoScroll = {},
             onClearLogs = {},
             onCopyLogs = {},
+            onOpenInspector = {},
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin)
         )
     }
