@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -51,13 +52,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
 import com.example.mux.ui.components.PermissionBanner
 import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.spacing
 
 @Composable
 fun SettingsScreen(
@@ -69,10 +75,7 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    LaunchedEffect(Unit) {
-        viewModel.checkPermission(context)
-    }
-
+    LaunchedEffect(Unit) { viewModel.checkPermission(context) }
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
             snackbarHostState?.showSnackbar(msg)
@@ -83,10 +86,9 @@ fun SettingsScreen(
     SettingsContent(
         state = state,
         onGrantPermissionClick = {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            })
         },
         onSaveServerUrl = { viewModel.setServerUrl(it) },
         onSaveApiKey = { viewModel.setApiKey(it) },
@@ -123,30 +125,28 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     showPackageFiltering: Boolean = false
 ) {
+    // Drafts reset only when their committed value changes. Unrelated settings and
+    // status emissions must not erase text the user is still editing.
     var serverUrlInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var apiKeyInput by remember(state.apiKey) { mutableStateOf(state.apiKey) }
     var deviceStateUrlInput by remember(state.deviceStateUrl) { mutableStateOf(state.deviceStateUrl) }
     var newPackageInput by remember { mutableStateOf("") }
+    val spacing = MaterialTheme.spacing
 
+    // MainScreen's Scaffold applies/consumes innerPadding and imePadding exactly once.
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(spacing.screenMargin),
+        verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        // 1. Permission banner — only shown while access is missing.
-        //    Once granted, the live status is surfaced on the Notifications Feed screen.
         if (!state.isNotificationListenerGranted) {
-            PermissionBanner(
-                isGranted = false,
-                onGrantClick = onGrantPermissionClick
-            )
+            PermissionBanner(isGranted = false, onGrantClick = onGrantPermissionClick)
         }
 
-        // 2. Notification Interception — endpoint, credentials and the on/off switch.
         SettingsSection(
-            title = "Notification Interception",
+            title = stringResource(R.string.settings_notification_section),
             icon = Icons.Rounded.Notifications,
             headerToggleChecked = state.isNotificationForwardingEnabled,
             onHeaderToggleChange = onToggleNotificationForwarding
@@ -154,37 +154,24 @@ fun SettingsContent(
             OutlinedTextField(
                 value = serverUrlInput,
                 onValueChange = { serverUrlInput = it },
-                label = { Text("Target Endpoint URL") },
-                placeholder = { Text("http://192.168.1.100:8080/api/pushes") },
+                label = { Text(stringResource(R.string.settings_server_url_label)) },
+                placeholder = { Text(stringResource(R.string.settings_server_url_placeholder)) },
                 singleLine = true,
-                leadingIcon = { Icon(imageVector = Icons.Rounded.Link, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth()
             )
-
             OutlinedTextField(
                 value = apiKeyInput,
                 onValueChange = { apiKeyInput = it },
-                label = { Text("API Key / X-Api-Key Header Token") },
-                placeholder = { Text("Optional secret authorization token") },
+                label = { Text(stringResource(R.string.settings_api_key_label)) },
+                placeholder = { Text(stringResource(R.string.settings_api_key_placeholder)) },
                 singleLine = true,
-                leadingIcon = { Icon(imageVector = Icons.Rounded.Key, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth()
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Button(
-                    onClick = {
-                        onSaveServerUrl(serverUrlInput)
-                        onSaveApiKey(apiKeyInput)
-                    }
-                ) {
-                    Icon(imageVector = Icons.Rounded.Save, contentDescription = "Save Settings")
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Server Config")
-                }
+            SaveAction(text = stringResource(R.string.settings_save_server_config)) {
+                onSaveServerUrl(serverUrlInput)
+                onSaveApiKey(apiKeyInput)
             }
 
             if (showPackageFiltering) {
@@ -194,13 +181,15 @@ fun SettingsContent(
                     newPackageInput = newPackageInput,
                     onNewPackageInputChange = { newPackageInput = it },
                     onSetPackageRuleMode = onSetPackageRuleMode,
-                    onAddPackageRule = { pkg -> onAddPackageRule(pkg).also { newPackageInput = "" } },
+                    onAddPackageRule = { pkg ->
+                        onAddPackageRule(pkg)
+                        newPackageInput = ""
+                    },
                     onRemovePackageRule = onRemovePackageRule
                 )
             }
         }
 
-        // 3. Device State Channel Configuration
         SettingsSection(
             title = stringResource(R.string.device_state_channel_title),
             icon = Icons.Rounded.Settings,
@@ -218,63 +207,55 @@ fun SettingsContent(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-
             SettingToggleRow(
                 title = stringResource(R.string.device_state_forward_toggle),
                 checked = state.isDeviceStateForwardingEnabled,
                 onCheckedChange = onToggleDeviceStateForwarding
             )
-
             SettingToggleRow(
                 title = stringResource(R.string.device_state_clipboard_toggle),
                 description = stringResource(R.string.device_state_clipboard_description),
                 checked = state.isClipboardCaptureEnabled,
                 onCheckedChange = onToggleClipboardCapture
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Button(onClick = { onSaveDeviceStateUrl(deviceStateUrlInput) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = stringResource(R.string.device_state_save_endpoint_desc)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.device_state_save_endpoint))
-                }
+            SaveAction(text = stringResource(R.string.device_state_save_endpoint)) {
+                onSaveDeviceStateUrl(deviceStateUrlInput)
             }
         }
 
-        // 4. Modular Expansion Placeholders (SMS & Call Log)
         SettingsSection(
-            title = "Modular System Forwarders",
+            title = stringResource(R.string.settings_modular_forwarders),
             icon = Icons.Rounded.Security
         ) {
             SettingToggleRow(
-                title = "SMS Forwarder",
-                description = "Intercept and forward incoming cellular SMS messages.",
+                title = stringResource(R.string.settings_sms_forwarder),
+                description = stringResource(R.string.settings_sms_forwarder_description),
                 checked = state.isSmsForwardingEnabled,
                 onCheckedChange = onToggleSmsForwarding,
-                badge = "Coming Soon"
+                badge = stringResource(R.string.badge_coming_soon)
             )
-
             SettingToggleRow(
-                title = "Call Log Forwarder",
-                description = "Intercept and forward incoming/outgoing phone call events.",
+                title = stringResource(R.string.settings_call_log_forwarder),
+                description = stringResource(R.string.settings_call_log_forwarder_description),
                 checked = state.isCallLogForwardingEnabled,
                 onCheckedChange = onToggleCallLogForwarding,
-                badge = "Coming Soon"
+                badge = stringResource(R.string.badge_coming_soon)
             )
         }
     }
 }
 
-/**
- * Package allow/block rules. Kept out of the main layout for now — flip
- * [SettingsContent]'s `showPackageFiltering` flag to surface it again.
- */
+@Composable
+private fun SaveAction(text: String, onClick: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Button(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Rounded.Save, contentDescription = null)
+            Spacer(modifier = Modifier.width(MaterialTheme.spacing.iconGap))
+            Text(text)
+        }
+    }
+}
+
 @Composable
 private fun PackageFilteringSection(
     isBlacklistMode: Boolean,
@@ -286,65 +267,55 @@ private fun PackageFilteringSection(
     onRemovePackageRule: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    val spacing = MaterialTheme.spacing
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.itemGap)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        Text(
-            text = "Package Filter Mode",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-
+        Text(stringResource(R.string.settings_package_filter_mode), style = MaterialTheme.typography.titleSmall)
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = isBlacklistMode,
                 onClick = { onSetPackageRuleMode(true) },
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-            ) {
-                Text("Blacklist (Block)")
-            }
+            ) { Text(stringResource(R.string.settings_package_blacklist)) }
             SegmentedButton(
                 selected = !isBlacklistMode,
                 onClick = { onSetPackageRuleMode(false) },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-            ) {
-                Text("Whitelist (Allow Only)")
-            }
+            ) { Text(stringResource(R.string.settings_package_whitelist)) }
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newPackageInput,
                 onValueChange = onNewPackageInputChange,
-                label = { Text("Package Name to Add") },
-                placeholder = { Text("com.whatsapp") },
+                label = { Text(stringResource(R.string.settings_package_name_label)) },
+                placeholder = { Text(stringResource(R.string.settings_package_name_placeholder)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(spacing.compactPadding))
             IconButton(onClick = { onAddPackageRule(newPackageInput) }) {
-                Icon(imageVector = Icons.Rounded.Add, contentDescription = "Add Package")
+                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.acc_add_package))
             }
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
             packageRules.forEach { pkg ->
+                val removeLabel = stringResource(R.string.acc_remove_package_format, pkg)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = pkg, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = pkg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(onClick = { onRemovePackageRule(pkg) }) {
                         Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Remove",
+                            Icons.Rounded.Delete,
+                            contentDescription = removeLabel,
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
@@ -354,7 +325,6 @@ private fun PackageFilteringSection(
     }
 }
 
-/** Shared card container: icon + title, optional trailing content, divider, then body. */
 @Composable
 private fun SettingsSection(
     title: String,
@@ -365,62 +335,61 @@ private fun SettingsSection(
     onHeaderToggleChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val headerRowModifier = if (headerToggleChecked != null && onHeaderToggleChange != null) {
-        Modifier
-            .fillMaxWidth()
-            .toggleable(
-                value = headerToggleChecked,
-                role = Role.Switch,
-                onValueChange = onHeaderToggleChange
-            )
-    } else {
-        Modifier.fillMaxWidth()
-    }
-
+    val spacing = MaterialTheme.spacing
+    val enabledState = stringResource(R.string.state_enabled)
+    val disabledState = stringResource(R.string.state_disabled)
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth().padding(spacing.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
-            Row(
-                modifier = headerRowModifier,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (headerToggleChecked != null) {
-                    Switch(
-                        checked = headerToggleChecked,
-                        onCheckedChange = null
+            val isToggle = headerToggleChecked != null && onHeaderToggleChange != null
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.compactPadding)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .then(
+                            if (isToggle) Modifier.toggleable(
+                                value = headerToggleChecked,
+                                role = Role.Switch,
+                                onValueChange = onHeaderToggleChange
+                            ).semantics {
+                                contentDescription = title
+                                stateDescription = if (headerToggleChecked) enabledState else disabledState
+                            } else Modifier
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
                     )
-                } else {
-                    trailing?.invoke()
+                    if (headerToggleChecked != null) {
+                        Switch(
+                            checked = headerToggleChecked,
+                            onCheckedChange = null,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    }
                 }
+                // A distinct navigation action stays below the title at large font
+                // sizes instead of squeezing it into single-character lines.
+                trailing?.invoke()
             }
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             content()
         }
     }
 }
 
-/** Label (+ optional description and badge) on the left, switch on the right. */
 @Composable
 private fun SettingToggleRow(
     title: String,
@@ -430,29 +399,27 @@ private fun SettingToggleRow(
     description: String? = null,
     badge: String? = null
 ) {
+    val spacing = MaterialTheme.spacing
+    val enabledState = stringResource(R.string.state_enabled)
+    val disabledState = stringResource(R.string.state_disabled)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            ),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .heightIn(min = 56.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .semantics {
+                contentDescription = title
+                stateDescription = if (checked) enabledState else disabledState
+            }
+            .padding(vertical = spacing.compactPadding),
+        horizontalArrangement = Arrangement.spacedBy(spacing.itemGap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (badge != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                        Text(badge, style = MaterialTheme.typography.labelSmall)
-                    }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            if (badge != null) {
+                Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                    Text(badge, style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (description != null) {
@@ -463,41 +430,42 @@ private fun SettingToggleRow(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = null
-        )
+        Switch(checked = checked, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
-@Preview(showBackground = true, widthDp = 800, heightDp = 800)
+private fun previewSettingsState() = SettingsUiState(
+    serverUrl = "http://192.168.1.100:8080/api/pushes",
+    apiKey = "token_12345",
+    isNotificationForwardingEnabled = true,
+    deviceStateUrl = "http://192.168.1.100:8080/api/device-state",
+    isDeviceStateForwardingEnabled = true,
+    packageRules = listOf("com.whatsapp", "com.telegram"),
+    isNotificationListenerGranted = true
+)
+
 @Composable
-fun SettingsScreenPreview() {
-    MuxTheme {
-        SettingsContent(
-            state = SettingsUiState(
-                serverUrl = "http://192.168.1.100:8080/api/pushes",
-                apiKey = "token_12345",
-                isNotificationForwardingEnabled = true,
-                deviceStateUrl = "http://192.168.1.100:8080/api/device-state",
-                isDeviceStateForwardingEnabled = true,
-                packageRules = listOf("com.whatsapp", "com.telegram"),
-                isNotificationListenerGranted = true
-            ),
-            onGrantPermissionClick = {},
-            onSaveServerUrl = {},
-            onSaveApiKey = {},
-            onToggleNotificationForwarding = {},
-            onSaveDeviceStateUrl = {},
-            onToggleDeviceStateForwarding = {},
-            onToggleClipboardCapture = {},
-            onSetPackageRuleMode = {},
-            onAddPackageRule = {},
-            onRemovePackageRule = {},
-            onToggleSmsForwarding = {},
-            onToggleCallLogForwarding = {},
-            onOpenDeviceState = {}
-        )
-    }
+private fun SettingsPreviewContent(showPackageFiltering: Boolean = false) {
+    SettingsContent(
+        state = previewSettingsState(),
+        onGrantPermissionClick = {}, onSaveServerUrl = {}, onSaveApiKey = {},
+        onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
+        onToggleDeviceStateForwarding = {}, onToggleClipboardCapture = {},
+        onSetPackageRuleMode = {}, onAddPackageRule = {}, onRemovePackageRule = {},
+        onToggleSmsForwarding = {}, onToggleCallLogForwarding = {}, onOpenDeviceState = {},
+        showPackageFiltering = showPackageFiltering
+    )
+}
+
+@Preview(name = "Compact large font", showBackground = true, widthDp = 360, heightDp = 900, fontScale = 1.5f)
+@Preview(name = "Expanded", showBackground = true, widthDp = 900, heightDp = 900)
+@Composable
+private fun SettingsScreenPreview() {
+    MuxTheme(dynamicColor = false) { SettingsPreviewContent() }
+}
+
+@Preview(name = "Package rules compact large font", showBackground = true, widthDp = 360, heightDp = 1000, fontScale = 1.5f)
+@Composable
+private fun SettingsPackageRulesPreview() {
+    MuxTheme(dynamicColor = false) { SettingsPreviewContent(showPackageFiltering = true) }
 }

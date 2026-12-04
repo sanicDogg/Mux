@@ -10,16 +10,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.mux.R
 import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
@@ -27,6 +29,7 @@ import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.ui.components.ProcessStatusCard
 import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.spacing
 
 @Composable
 fun DashboardScreen(
@@ -37,6 +40,8 @@ fun DashboardScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val logs by viewModel.filteredLogs.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboardLabel = stringResource(R.string.console_clipboard_label)
+    val copiedMessage = stringResource(R.string.console_logs_copied)
 
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
@@ -45,23 +50,6 @@ fun DashboardScreen(
         }
     }
 
-    // Creating stable lambdas for the content
-    val onStartRclone = remember { { viewModel.startRclone() } }
-    val onStopRclone = remember { { viewModel.stopRclone() } }
-    val onStartTuna = remember { { viewModel.startTuna(TunaConfig()) } }
-    val onStopTuna = remember { { viewModel.stopTuna() } }
-
-    val onSourceFilterSelected = remember { { filter: LogSourceFilter -> viewModel.setSourceFilter(filter) } }
-    val onTagFilterSelected = remember { { filter: LogTagFilter -> viewModel.setTagFilter(filter) } }
-    val onToggleAutoScroll = remember { { viewModel.toggleAutoScroll() } }
-    val onClearLogs = remember { { viewModel.clearLogs() } }
-    val onCopyLogs = remember { {
-        val text = viewModel.getFormattedLogsText()
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Mux Process Logs", text))
-        Toast.makeText(context, "Logs copied to clipboard", Toast.LENGTH_SHORT).show()
-    } }
-
     DashboardContent(
         rcloneStatus = state.rcloneStatus,
         tunaStatus = state.tunaStatus,
@@ -69,15 +57,20 @@ fun DashboardScreen(
         sourceFilter = state.sourceFilter,
         tagFilter = state.tagFilter,
         isAutoScrollEnabled = state.isAutoScrollEnabled,
-        onStartRclone = onStartRclone,
-        onStopRclone = onStopRclone,
-        onStartTuna = onStartTuna,
-        onStopTuna = onStopTuna,
-        onSourceFilterSelected = onSourceFilterSelected,
-        onTagFilterSelected = onTagFilterSelected,
-        onToggleAutoScroll = onToggleAutoScroll,
-        onClearLogs = onClearLogs,
-        onCopyLogs = onCopyLogs,
+        onStartRclone = { viewModel.startRclone() },
+        onStopRclone = { viewModel.stopRclone() },
+        onStartTuna = { viewModel.startTuna(TunaConfig()) },
+        onStopTuna = { viewModel.stopTuna() },
+        onSourceFilterSelected = { viewModel.setSourceFilter(it) },
+        onTagFilterSelected = { viewModel.setTagFilter(it) },
+        onToggleAutoScroll = { viewModel.toggleAutoScroll() },
+        onClearLogs = { viewModel.clearLogs() },
+        onCopyLogs = {
+            val text = viewModel.getFormattedLogsText()
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, text))
+            Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
+        },
         modifier = modifier
     )
 }
@@ -101,37 +94,53 @@ fun DashboardContent(
     onCopyLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val spacing = MaterialTheme.spacing
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(spacing.screenMargin),
+        verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        // Process Status Cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            ProcessStatusCard(
-                title = "SFTP Server",
-                status = rcloneStatus,
-                subtitle = "rclone serve sftp • Port 2022",
-                onStartClick = onStartRclone,
-                onStopClick = onStopRclone,
-                modifier = Modifier.weight(1f)
-            )
-
-            ProcessStatusCard(
-                title = "Tuna Tunnel",
-                status = tunaStatus,
-                subtitle = "HTTP Tunnel • 127.0.0.1:8080",
-                onStartClick = onStartTuna,
-                onStopClick = onStopTuna,
-                modifier = Modifier.weight(1f)
-            )
+        val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
+        val useTwoColumns = windowSizeClass.isWidthAtLeastBreakpoint(600)
+        if (useTwoColumns) {
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing.sectionGap)) {
+                ProcessStatusCard(
+                    title = stringResource(R.string.dashboard_sftp_title),
+                    status = rcloneStatus,
+                    subtitle = stringResource(R.string.dashboard_sftp_subtitle),
+                    onStartClick = onStartRclone,
+                    onStopClick = onStopRclone,
+                    modifier = Modifier.weight(1f)
+                )
+                ProcessStatusCard(
+                    title = stringResource(R.string.dashboard_tuna_title),
+                    status = tunaStatus,
+                    subtitle = stringResource(R.string.dashboard_tuna_subtitle),
+                    onStartClick = onStartTuna,
+                    onStopClick = onStopTuna,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.itemGap)) {
+                ProcessStatusCard(
+                    title = stringResource(R.string.dashboard_sftp_title),
+                    status = rcloneStatus,
+                    subtitle = stringResource(R.string.dashboard_sftp_subtitle),
+                    onStartClick = onStartRclone,
+                    onStopClick = onStopRclone
+                )
+                ProcessStatusCard(
+                    title = stringResource(R.string.dashboard_tuna_title),
+                    status = tunaStatus,
+                    subtitle = stringResource(R.string.dashboard_tuna_subtitle),
+                    onStartClick = onStartTuna,
+                    onStopClick = onStopTuna
+                )
+            }
         }
 
-        // Live Terminal Console Section
         ConsoleLogCard(
             logs = logs,
             sourceFilter = sourceFilter,
@@ -149,18 +158,39 @@ fun DashboardContent(
     }
 }
 
-@Preview(showBackground = true, widthDp = 800, heightDp = 600)
+private fun dashboardPreviewLogs(): List<ProcessLogEntry> = listOf(
+    ProcessLogEntry(
+        id = 1L,
+        timestamp = 1_756_288_800_000L,
+        processTag = ProcessTag.RCLONE,
+        source = LogSource.STDOUT,
+        message = "[SYSTEM] Started process RCLONE (PID: 4321)"
+    ),
+    ProcessLogEntry(
+        id = 2L,
+        timestamp = 1_756_288_801_000L,
+        processTag = ProcessTag.RCLONE,
+        source = LogSource.STDOUT,
+        message = "rclone serve sftp: serving local directory with a deliberately long line that must wrap instead of being clipped"
+    ),
+    ProcessLogEntry(
+        id = 3L,
+        timestamp = 1_756_288_802_000L,
+        processTag = ProcessTag.TUNA,
+        source = LogSource.STDERR,
+        message = "[SYSTEM] Failed to start tunnel"
+    )
+)
+
+@Preview(name = "Compact large font", showBackground = true, widthDp = 360, heightDp = 900, fontScale = 1.5f)
+@Preview(name = "Expanded", showBackground = true, widthDp = 900, heightDp = 700)
 @Composable
-fun DashboardScreenPreview() {
-    MuxTheme {
+private fun DashboardScreenPreview() {
+    MuxTheme(dynamicColor = false) {
         DashboardContent(
             rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
-            tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
-            logs = listOf(
-                ProcessLogEntry(processTag = ProcessTag.RCLONE, source = LogSource.STDOUT, message = "[SYSTEM] Started process RCLONE (PID: 4321)"),
-                ProcessLogEntry(processTag = ProcessTag.RCLONE, source = LogSource.STDOUT, message = "2026/08/27 10:00:00 INFO  : rclone serve sftp: serving local directory"),
-                ProcessLogEntry(processTag = ProcessTag.TUNA, source = LogSource.STDERR, message = "[SYSTEM] Failed to start tunnel")
-            ),
+            tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
+            logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,
             tagFilter = LogTagFilter.ALL,
             isAutoScrollEnabled = true,

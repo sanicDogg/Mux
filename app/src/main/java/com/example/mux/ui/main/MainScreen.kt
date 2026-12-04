@@ -19,9 +19,12 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,10 +38,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +55,7 @@ import com.example.mux.ui.notifications.fast.FastNotificationScreen
 import com.example.mux.ui.notifications.fast.FastNotificationViewModel
 import com.example.mux.ui.settings.SettingsScreen
 import com.example.mux.ui.settings.SettingsViewModel
+import com.example.mux.ui.theme.spacing
 import kotlinx.coroutines.launch
 
 @Composable
@@ -62,26 +65,19 @@ fun MainScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
-    val isNotificationListenerGranted = uiState.isNotificationListenerGranted
     val currentDestination = uiState.currentDestination
-
-    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val isCompact = windowAdaptiveInfo.windowSizeClass.windowWidthSizeClass == WindowWidthSizeClass.COMPACT
-
+    val isCompact = currentWindowAdaptiveInfoV2().windowSizeClass.windowWidthSizeClass == WindowWidthSizeClass.COMPACT
     val snackbarHostState = remember { SnackbarHostState() }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val destinations = remember { MuxDestination.entries }
-    
-    val onOpenMenu: () -> Unit = remember { { scope.launch { drawerState.open() } } }
-    val onNavigate: (MuxDestination) -> Unit = remember(onAction) { { dest -> onAction(MainAction.Navigate(dest)) } }
+    val latestOnAction by rememberUpdatedState(onAction)
 
     LaunchedEffect(currentDestination) {
-        onAction(MainAction.CheckNotificationListener)
+        latestOnAction(MainAction.CheckNotificationListener)
     }
-
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        onAction(MainAction.CheckNotificationListener)
+        latestOnAction(MainAction.CheckNotificationListener)
     }
 
     ModalNavigationDrawer(
@@ -89,33 +85,25 @@ fun MainScreen(
         gesturesEnabled = isCompact,
         drawerContent = {
             if (isCompact) {
-                AppDrawerContent(
-                    destinations = destinations,
-                    currentDestination = currentDestination,
-                    onNavigate = { dest ->
-                        onAction(MainAction.Navigate(dest))
-                        scope.launch { drawerState.close() }
-                    }
-                )
+                AppDrawerContent(destinations, currentDestination) { destination ->
+                    onAction(MainAction.Navigate(destination))
+                    scope.launch { drawerState.close() }
+                }
             }
         }
     ) {
         Row(modifier = modifier.fillMaxSize()) {
             if (!isCompact) {
-                AppNavigationRail(
-                    destinations = destinations,
-                    currentDestination = currentDestination,
-                    onNavigate = { dest -> onAction(MainAction.Navigate(dest)) }
-                )
+                AppNavigationRail(destinations, currentDestination) { onAction(MainAction.Navigate(it)) }
             }
             AppScaffold(
                 destinations = destinations,
                 destination = currentDestination,
                 isCompact = isCompact,
                 snackbarHostState = snackbarHostState,
-                isNotificationListenerGranted = isNotificationListenerGranted,
-                onOpenMenu = onOpenMenu,
-                onNavigate = onNavigate,
+                isNotificationListenerGranted = uiState.isNotificationListenerGranted,
+                onOpenMenu = { scope.launch { drawerState.open() } },
+                onNavigate = { onAction(MainAction.Navigate(it)) },
                 modifier = if (isCompact) Modifier else Modifier.weight(1f)
             )
         }
@@ -134,39 +122,30 @@ private fun AppScaffold(
     onNavigate: (MuxDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentTitle = stringResource(destination.titleRes)
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(text = currentTitle, fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(destination.titleRes), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    if (isCompact) {
-                        IconButton(onClick = onOpenMenu) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = stringResource(R.string.acc_open_menu)
-                            )
-                        }
+                    if (isCompact) IconButton(onClick = onOpenMenu) {
+                        Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.acc_open_menu))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (isCompact) {
-                AppNavigationBar(
-                    destinations = destinations,
-                    currentDestination = destination,
-                    onNavigate = onNavigate
-                )
-            }
+            if (isCompact) AppNavigationBar(destinations, destination, onNavigate)
         }
     ) { innerPadding ->
+        // The shell is the single owner of scaffold and IME insets for every screen.
         Crossfade(
             targetState = destination,
             modifier = Modifier
@@ -176,12 +155,7 @@ private fun AppScaffold(
                 .imePadding(),
             label = "Screen Transition"
         ) { dest ->
-            MuxScreenContent(
-                destination = dest,
-                isNotificationListenerGranted = isNotificationListenerGranted,
-                snackbarHostState = snackbarHostState,
-                onNavigate = onNavigate
-            )
+            MuxScreenContent(dest, isNotificationListenerGranted, snackbarHostState, onNavigate)
         }
     }
 }
@@ -191,22 +165,12 @@ private fun MuxScreenContent(
     destination: MuxDestination,
     isNotificationListenerGranted: Boolean,
     snackbarHostState: SnackbarHostState,
-    onNavigate: (MuxDestination) -> Unit,
+    onNavigate: (MuxDestination) -> Unit
 ) {
     when (destination) {
-        MuxDestination.DASHBOARD -> DashboardScreen(
-            viewModel = viewModel(factory = DashboardViewModel.Factory()),
-            snackbarHostState = snackbarHostState
-        )
-        MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(
-            viewModel = viewModel(factory = FastNotificationViewModel.Factory()),
-            isNotificationListenerGranted = isNotificationListenerGranted,
-            snackbarHostState = snackbarHostState
-        )
-        MuxDestination.DEVICE_STATE -> DeviceStateScreen(
-            viewModel = viewModel(factory = DeviceStateViewModel.Factory()),
-            snackbarHostState = snackbarHostState
-        )
+        MuxDestination.DASHBOARD -> DashboardScreen(viewModel(factory = DashboardViewModel.Factory()), snackbarHostState = snackbarHostState)
+        MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(viewModel(factory = FastNotificationViewModel.Factory()), isNotificationListenerGranted, snackbarHostState = snackbarHostState)
+        MuxDestination.DEVICE_STATE -> DeviceStateScreen(viewModel(factory = DeviceStateViewModel.Factory()), snackbarHostState = snackbarHostState)
         MuxDestination.SETTINGS -> SettingsScreen(
             viewModel = viewModel(factory = SettingsViewModel.Factory()),
             onOpenDeviceState = { onNavigate(MuxDestination.DEVICE_STATE) },
@@ -216,91 +180,66 @@ private fun MuxScreenContent(
 }
 
 @Composable
-private fun AppDrawerContent(
-    destinations: List<MuxDestination>,
-    currentDestination: MuxDestination,
-    onNavigate: (MuxDestination) -> Unit
-) {
-    ModalDrawerSheet {
+private fun AppDrawerContent(destinations: List<MuxDestination>, currentDestination: MuxDestination, onNavigate: (MuxDestination) -> Unit) {
+    val spacing = MaterialTheme.spacing
+    ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Text(
             text = stringResource(R.string.mux_control_hub),
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(24.dp)
+            modifier = Modifier.padding(spacing.contentPadding)
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(Modifier.height(spacing.compactPadding))
         destinations.forEach { destination ->
-            val labelStr = stringResource(destination.titleRes)
             NavigationDrawerItem(
-                icon = { 
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null // Null because label is announced
-                    ) 
-                },
-                label = { Text(labelStr) },
+                icon = { Icon(destination.icon, contentDescription = null) },
+                label = { Text(stringResource(destination.titleRes)) },
                 selected = currentDestination == destination,
                 onClick = { onNavigate(destination) },
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                colors = NavigationDrawerItemDefaults.colors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.padding(horizontal = spacing.itemGap, vertical = spacing.microGap)
             )
         }
     }
 }
 
 @Composable
-private fun AppNavigationBar(
-    destinations: List<MuxDestination>,
-    currentDestination: MuxDestination,
-    onNavigate: (MuxDestination) -> Unit
-) {
-    NavigationBar {
+private fun AppNavigationBar(destinations: List<MuxDestination>, currentDestination: MuxDestination, onNavigate: (MuxDestination) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         destinations.forEach { destination ->
-            val labelStr = stringResource(destination.titleRes)
             NavigationBarItem(
                 selected = currentDestination == destination,
                 onClick = { onNavigate(destination) },
-                icon = {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null // Null because label is announced
-                    )
-                },
-                label = { Text(labelStr) }
+                icon = { Icon(destination.icon, contentDescription = null) },
+                label = { Text(stringResource(destination.titleRes), maxLines = 2) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+                )
             )
         }
     }
 }
 
 @Composable
-private fun AppNavigationRail(
-    destinations: List<MuxDestination>,
-    currentDestination: MuxDestination,
-    onNavigate: (MuxDestination) -> Unit
-) {
-    NavigationRail(
-        header = {
-            Text(
-                text = stringResource(R.string.mux_short_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(vertical = 16.dp)
-            )
-        }
-    ) {
+private fun AppNavigationRail(destinations: List<MuxDestination>, currentDestination: MuxDestination, onNavigate: (MuxDestination) -> Unit) {
+    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         destinations.forEach { destination ->
-            val labelStr = stringResource(destination.titleRes)
             NavigationRailItem(
                 selected = currentDestination == destination,
                 onClick = { onNavigate(destination) },
-                icon = { 
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null // Null because label provides context
-                    ) 
-                },
-                label = { Text(labelStr) }
+                icon = { Icon(destination.icon, contentDescription = null) },
+                label = { Text(stringResource(destination.titleRes), maxLines = 2) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+                )
             )
         }
     }

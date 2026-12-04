@@ -140,4 +140,18 @@
     <!-- Shared components: accessibility -->
     <string name="acc_send_device_state_now">Send device state now</string>
     <string name="device_state_sending">Sending…</string>
+
+    <!-- Stage 3: shared states and accessible descriptions -->
+    <string name="state_enabled">Enabled</string>
+    <string name="state_disabled">Disabled</string>
+    <string name="state_selected">Selected</string>
+    <string name="state_not_selected">Not selected</string>
+    <string name="endpoint_not_configured">No endpoint configured</string>
+    <string name="acc_remove_package_format">Remove package %1$s</string>
+    <string name="acc_notification_row_format">%1$s notification. %2$s Posted at %3$s. %4$s</string>
+    <string name="no_notifications_hint">New notifications will appear here when the listener is active.</string>
+    <string name="no_notifications_match">No matching notifications</string>
+    <string name="no_notifications_match_hint">Try a different search or status filter.</string>
+    <string name="device_state_unavailable_title">Device state unavailable</string>
+    <string name="device_state_unavailable_body">No snapshot has been captured yet. Enable device-state forwarding in Settings and wait for a device event.</string>
 </resources>
