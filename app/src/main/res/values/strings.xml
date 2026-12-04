@@ -74,4 +74,66 @@
     <string name="device_state_save_endpoint_desc">Save Device State URL</string>
     <string name="device_state_sent">Device state sent.</string>
     <string name="device_state_send_failed">Device state send failed: %1$s</string>
+
+    <!-- Dashboard: process cards -->
+    <string name="dashboard_sftp_title">SFTP Server</string>
+    <string name="dashboard_sftp_subtitle">rclone serve sftp • Port 2022</string>
+    <string name="dashboard_tuna_title">Tuna Tunnel</string>
+    <string name="dashboard_tuna_subtitle">HTTP Tunnel • 127.0.0.1:8080</string>
+    <string name="process_status_running">RUNNING</string>
+    <string name="process_status_stopped">STOPPED</string>
+    <string name="process_status_error">ERROR (Exit: %1$d)</string>
+    <string name="process_pid_format">PID: %1$d</string>
+    <string name="process_pid_unknown">PID: N/A</string>
+    <string name="action_start_process">Start Process</string>
+    <string name="action_stop_process">Stop Process</string>
+    <string name="acc_start">Start</string>
+    <string name="acc_stop">Stop</string>
+
+    <!-- Dashboard: live terminal console -->
+    <string name="console_title">Live Terminal Console</string>
+    <string name="console_source_label">Source:</string>
+    <string name="console_tag_label">Tag:</string>
+    <string name="console_empty">No log output available…</string>
+    <string name="console_logs_copied">Logs copied to clipboard</string>
+    <string name="console_clipboard_label">Mux Process Logs</string>
+    <string name="filter_stdout">STDOUT</string>
+    <string name="filter_stderr">STDERR</string>
+    <string name="tag_rclone">RCLONE</string>
+    <string name="tag_tuna">TUNA</string>
+    <string name="acc_autoscroll">Autoscroll</string>
+    <string name="acc_copy_logs">Copy logs</string>
+    <string name="acc_clear_console_logs">Clear logs</string>
+
+    <!-- Permission banner -->
+    <string name="permission_banner_title">Notification Listener Access Required</string>
+    <string name="permission_banner_body">Grant notification listener permission in system settings to enable notification interception and forwarding.</string>
+    <string name="permission_banner_action">Grant Permission in Settings</string>
+    <string name="acc_permission_required">Notification listener permission required</string>
+
+    <!-- Settings: notification interception -->
+    <string name="settings_notification_section">Notification Interception</string>
+    <string name="settings_server_url_label">Target Endpoint URL</string>
+    <string name="settings_server_url_placeholder">http://192.168.1.100:8080/api/pushes</string>
+    <string name="settings_api_key_label">API Key / X-Api-Key Header Token</string>
+    <string name="settings_api_key_placeholder">Optional secret authorization token</string>
+    <string name="settings_save_server_config">Save Server Config</string>
+    <string name="acc_save_settings">Save settings</string>
+
+    <!-- Settings: package filtering -->
+    <string name="settings_package_filter_mode">Package Filter Mode</string>
+    <string name="settings_package_blacklist">Blacklist (Block)</string>
+    <string name="settings_package_whitelist">Whitelist (Allow Only)</string>
+    <string name="settings_package_name_label">Package Name to Add</string>
+    <string name="settings_package_name_placeholder">com.whatsapp</string>
+    <string name="acc_add_package">Add package</string>
+    <string name="acc_remove">Remove</string>
+
+    <!-- Settings: modular forwarders -->
+    <string name="settings_modular_forwarders">Modular System Forwarders</string>
+    <string name="settings_sms_forwarder">SMS Forwarder</string>
+    <string name="settings_sms_forwarder_description">Intercept and forward incoming cellular SMS messages.</string>
+    <string name="settings_call_log_forwarder">Call Log Forwarder</string>
+    <string name="settings_call_log_forwarder_description">Intercept and forward incoming/outgoing phone call events.</string>
+    <string name="badge_coming_soon">Coming Soon</string>
 </resources>
