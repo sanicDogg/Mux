@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,14 +24,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.example.mux.R
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.muxColors
+import com.example.mux.ui.theme.spacing
 
 @Composable
 fun ProcessStatusCard(
@@ -43,43 +45,48 @@ fun ProcessStatusCard(
     onStopClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val spacing = MaterialTheme.spacing
+    val muxColors = MaterialTheme.muxColors
     val isRunning = status.isRunning
-    val isError = !isRunning && status.exitCode != null && status.exitCode != 0 && status.exitCode != -1
+    val exitCode = status.exitCode
+    val isError = !isRunning && exitCode != null && exitCode != 0 && exitCode != -1
 
     val badgeColor = when {
-        isRunning -> Color(0xFF4CAF50) // Green
-        isError -> Color(0xFFF44336) // Red
-        else -> Color(0xFF9E9E9E) // Gray
+        isRunning -> muxColors.success
+        isError -> MaterialTheme.colorScheme.error
+        else -> muxColors.stopped
     }
 
     val statusText = when {
-        isRunning -> "RUNNING"
-        isError -> "ERROR (Exit: ${status.exitCode})"
-        else -> "STOPPED"
+        isRunning -> stringResource(R.string.process_status_running)
+        isError -> stringResource(R.string.process_status_error, exitCode)
+        else -> stringResource(R.string.process_status_stopped)
     }
 
     Card(
         modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(spacing.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (!subtitle.isNullOrBlank()) {
                         Text(
@@ -90,41 +97,32 @@ fun ProcessStatusCard(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Decorative dot + visible label: expose one merged status node.
+                Row(
+                    modifier = Modifier.clearAndSetSemantics {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.microGap)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(10.dp)
                             .background(badgeColor, shape = CircleShape)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium,
                         color = badgeColor
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (status.pid != null) {
-                Text(
-                    text = "PID: ${status.pid}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    text = "PID: N/A",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = status.pid?.let { stringResource(R.string.process_pid_format, it) }
+                    ?: stringResource(R.string.process_pid_unknown),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -138,21 +136,15 @@ fun ProcessStatusCard(
                             contentColor = MaterialTheme.colorScheme.onError
                         )
                     ) {
-                        Icon(imageVector = Icons.Rounded.Stop, contentDescription = "Stop")
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Stop Process")
+                        Icon(imageVector = Icons.Rounded.Stop, contentDescription = null)
+                        Spacer(modifier = Modifier.width(spacing.iconGap))
+                        Text(stringResource(R.string.action_stop_process))
                     }
                 } else {
-                    Button(
-                        onClick = onStartClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = "Start")
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Start Process")
+                    Button(onClick = onStartClick) {
+                        Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(spacing.iconGap))
+                        Text(stringResource(R.string.action_start_process))
                     }
                 }
             }
@@ -160,22 +152,26 @@ fun ProcessStatusCard(
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Compact large font", showBackground = true, widthDp = 360, fontScale = 1.5f)
+@Preview(name = "Normal", showBackground = true, widthDp = 420)
 @Composable
-fun ProcessStatusCardPreview() {
-    MuxTheme {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+private fun ProcessStatusCardPreview() {
+    MuxTheme(dynamicColor = false) {
+        Column(
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap)
+        ) {
             ProcessStatusCard(
-                title = "SFTP Server",
+                title = stringResource(R.string.dashboard_sftp_title),
                 status = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 12345),
-                subtitle = "rclone serve sftp • Port 2022",
+                subtitle = stringResource(R.string.dashboard_sftp_subtitle),
                 onStartClick = {},
                 onStopClick = {}
             )
             ProcessStatusCard(
-                title = "Tuna Tunnel",
+                title = stringResource(R.string.dashboard_tuna_title),
                 status = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
-                subtitle = "HTTP Tunnel -> 127.0.0.1:8080",
+                subtitle = stringResource(R.string.dashboard_tuna_subtitle),
                 onStartClick = {},
                 onStopClick = {}
             )

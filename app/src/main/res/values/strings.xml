@@ -136,4 +136,8 @@
     <string name="settings_call_log_forwarder">Call Log Forwarder</string>
     <string name="settings_call_log_forwarder_description">Intercept and forward incoming/outgoing phone call events.</string>
     <string name="badge_coming_soon">Coming Soon</string>
+
+    <!-- Shared components: accessibility -->
+    <string name="acc_send_device_state_now">Send device state now</string>
+    <string name="device_state_sending">Sending…</string>
 </resources>
