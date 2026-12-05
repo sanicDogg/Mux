@@ -33,6 +33,7 @@
     <string name="forwarding_status_success">Forwarding Status: Success</string>
     <string name="forwarding_status_failed">Forwarding Status: Failed</string>
     <string name="forwarding_status_pending">Forwarding Status: Pending…</string>
+    <string name="forwarding_status_code_format">HTTP status: %1$d</string>
     <string name="error_format">Error: %1$s</string>
     <string name="forwarding_payload">Forwarding Payload…</string>
     <string name="resend_payload">Resend / Forward Payload</string>
@@ -41,6 +42,17 @@
     <string name="filter_all">All</string>
     <string name="filter_success">Success</string>
     <string name="filter_failed">Failed</string>
+
+    <!-- Notifications list: row hierarchy, status badges and error detail -->
+    <string name="badge_delivered">Delivered</string>
+    <string name="badge_sending">Sending</string>
+    <string name="badge_failed_with_code">Failed · HTTP %1$d</string>
+    <string name="badge_failed">Failed</string>
+    <string name="error_badge_summary">%1$s — tap for details</string>
+    <string name="acc_failed_row_state">Forwarding failed</string>
+    <string name="unknown_app_fallback">Unknown app</string>
+    <string name="notifications_empty_action">Fetch active notifications</string>
+    <string name="notifications_count_format">%1$d items</string>
 
     <!-- Device state indicator -->
     <string name="device_state_title">Device State</string>

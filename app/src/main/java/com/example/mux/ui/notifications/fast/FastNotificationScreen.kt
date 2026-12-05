@@ -1,6 +1,7 @@
 package com.example.mux.ui.notifications.fast
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -32,7 +32,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
@@ -61,10 +63,12 @@ import com.example.mux.R
 import com.example.mux.data.model.ForwardingStatus
 import com.example.mux.data.model.NotificationPayload
 import com.example.mux.data.repository.NotificationLogEntry
+import com.example.mux.ui.components.AppIcon
 import com.example.mux.ui.components.FilterChipGroup
 import com.example.mux.ui.components.ListenerStatusHeader
 import com.example.mux.ui.components.PermissionBanner
 import com.example.mux.ui.components.RawJsonPayload
+import com.example.mux.ui.components.rememberAppInfo
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.muxColors
 import com.example.mux.ui.theme.spacing
@@ -169,7 +173,14 @@ private fun FastNotificationListPane(
             value = searchQuery,
             onValueChange = { onAction(FastNotificationAction.Search(it)) },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.search_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium
@@ -179,7 +190,11 @@ private fun FastNotificationListPane(
             horizontalArrangement = Arrangement.spacedBy(spacing.compactPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(stringResource(R.string.status_label), style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = stringResource(R.string.status_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Box(modifier = Modifier.weight(1f)) {
                 FilterChipGroup(
                     options = NotificationStatusFilter.entries,
@@ -198,6 +213,7 @@ private fun FastNotificationListPane(
         if (logList.isEmpty()) {
             EmptyNotifications(
                 hasFilters = searchQuery.isNotBlank() || statusFilter != NotificationStatusFilter.ALL,
+                onFetchActive = { onAction(FastNotificationAction.FetchActiveNotifications) },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else {
@@ -218,9 +234,16 @@ private fun FastNotificationListPane(
 }
 
 @Composable
-private fun EmptyNotifications(hasFilters: Boolean, modifier: Modifier = Modifier) {
+private fun EmptyNotifications(
+    hasFilters: Boolean,
+    onFetchActive: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Box(modifier = modifier.padding(MaterialTheme.spacing.contentPadding), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.compactPadding)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.compactPadding)
+        ) {
             Text(
                 text = stringResource(if (hasFilters) R.string.no_notifications_match else R.string.no_notifications),
                 style = MaterialTheme.typography.titleSmall,
@@ -231,6 +254,14 @@ private fun EmptyNotifications(hasFilters: Boolean, modifier: Modifier = Modifie
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (!hasFilters) {
+                Spacer(Modifier.width(MaterialTheme.spacing.microGap))
+                TextButton(onClick = onFetchActive) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(MaterialTheme.spacing.iconGap))
+                    Text(stringResource(R.string.notifications_empty_action))
+                }
+            }
         }
     }
 }
@@ -248,9 +279,6 @@ private fun FastStatusHeader(header: FastListenerHeader, onAction: (FastNotifica
         IconButton(onClick = { onAction(FastNotificationAction.FetchActiveNotifications) }) {
             Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.acc_fetch_active))
         }
-        IconButton(onClick = { onAction(FastNotificationAction.ClearLogs) }) {
-            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.acc_clear_logs))
-        }
     }
 }
 
@@ -265,22 +293,28 @@ private fun FastNotificationRow(
     val spacing = MaterialTheme.spacing
     val colors = MaterialTheme.muxColors
     val formattedTime = timeFormat.get()!!.format(Date(payload.postTime))
-    val appName = payload.appName ?: payload.packageName
+
+    val appInfo = rememberAppInfo(payload.packageName)
+    val appLabel = appInfo?.label
+        ?: payload.appName?.takeIf { it.isNotBlank() && it != payload.packageName }
+        ?: payload.packageName
+
     val statusLabel = stringResource(statusText(entry.status))
-    val rowLabel = stringResource(R.string.acc_notification_row_format, appName, payload.title.orEmpty(), formattedTime, statusLabel)
+    val rowLabel = stringResource(R.string.acc_notification_row_format, appLabel, payload.title.orEmpty(), formattedTime, statusLabel)
     val selectedState = stringResource(if (isSelected) R.string.state_selected else R.string.state_not_selected)
+
     val shape = MaterialTheme.shapes.small
-    val background = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
-    val contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-    val secondaryColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    val (statusIcon, statusTint) = statusVisual(entry.status, colors.success, MaterialTheme.colorScheme.error, colors.warning)
+    val background = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 72.dp)
             .clip(shape)
             .background(background, shape)
+            .then(
+                if (isSelected) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape) else Modifier
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = rowLabel
@@ -291,25 +325,101 @@ private fun FastNotificationRow(
         horizontalArrangement = Arrangement.spacedBy(spacing.itemGap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(statusIcon, contentDescription = null, tint = statusTint, modifier = Modifier.size(24.dp))
+        AppIcon(
+            icon = appInfo?.icon,
+            fallbackLabel = appLabel,
+            size = 40.dp
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.compactPadding)) {
                 Text(
-                    text = appName,
+                    text = appLabel,
                     style = MaterialTheme.typography.titleSmall,
-                    color = contentColor,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Text(text = formattedTime, style = MaterialTheme.typography.labelSmall, color = secondaryColor, maxLines = 1)
+                Text(
+                    text = formattedTime,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
             if (!payload.title.isNullOrBlank()) {
-                Text(payload.title, style = MaterialTheme.typography.bodyMedium, color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    payload.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             if (!payload.text.isNullOrBlank()) {
-                Text(payload.text, style = MaterialTheme.typography.bodySmall, color = secondaryColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    payload.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+            if (entry.status.isPending || !entry.status.isSuccess) {
+                Spacer(Modifier.width(spacing.microGap))
+                StatusBadge(status = entry.status)
+            }
+        }
+        // Happy path stays quiet: a single tinted check instead of a badge on every row.
+        if (entry.status.isSuccess && !entry.status.isPending) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = colors.success,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Compact, high-contrast badge that surfaces *why* a forward failed without a tap.
+ * The reason is truncated to one line here; the inspector still holds the full log.
+ */
+@Composable
+private fun StatusBadge(status: ForwardingStatus, modifier: Modifier = Modifier) {
+    val muxColors = MaterialTheme.muxColors
+    val container = if (status.isPending) muxColors.warningContainer else MaterialTheme.colorScheme.errorContainer
+    val content = if (status.isPending) muxColors.onWarningContainer else MaterialTheme.colorScheme.onErrorContainer
+    val icon = if (status.isPending) Icons.Rounded.Schedule else Icons.Rounded.Error
+
+    val reason = status.errorMessage?.trim()?.takeIf { it.isNotEmpty() }
+    val label = when {
+        status.isPending -> stringResource(R.string.badge_sending)
+        status.statusCode != null -> stringResource(R.string.badge_failed_with_code, status.statusCode)
+        else -> stringResource(R.string.badge_failed)
+    }
+    val badgeText = if (!status.isPending && reason != null) "$label · $reason" else label
+
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.extraSmall,
+        color = container,
+        contentColor = content
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.microGap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(13.dp))
+            Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -360,8 +470,9 @@ private fun FastNotificationInspectorPane(
                     Text(stringResource(R.string.inspector_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 }
                 InspectorSection {
+                    // The package name lives here — the list now leads with the app name.
                     Text(payload.appName ?: payload.packageName, style = MaterialTheme.typography.titleLarge)
-                    InspectorText(stringResource(R.string.package_format, payload.packageName))
+                    InspectorText(stringResource(R.string.package_format, payload.packageName), monospace = true)
                     InspectorText(stringResource(R.string.id_format, payload.id), monospace = true)
                     InspectorText(stringResource(R.string.posted_at_format, payload.timestampIso))
                     payload.channelId?.let { InspectorText(stringResource(R.string.channel_id_format, it)) }
@@ -433,6 +544,9 @@ private fun ForwardingStatusCard(status: ForwardingStatus) {
             Icon(icon, contentDescription = null, tint = tint)
             Text(stringResource(statusText(status)), style = MaterialTheme.typography.titleSmall, color = content)
         }
+        status.statusCode?.let {
+            Text(stringResource(R.string.forwarding_status_code_format, it), style = MaterialTheme.typography.bodySmall, color = content)
+        }
         if (!status.errorMessage.isNullOrBlank()) {
             Text(stringResource(R.string.error_format, status.errorMessage), style = MaterialTheme.typography.bodyMedium, color = content)
         }
@@ -462,7 +576,12 @@ private fun FastNotificationInspectorPanePreview() {
 private fun FastNotificationListPanePreview() {
     MuxTheme(dynamicColor = false) {
         FastNotificationListPane(
-            logList = listOf(previewEntry(), previewEntry("sample_456", ForwardingStatus.pending()), previewEntry("sample_789", ForwardingStatus(false, errorMessage = "Connection timed out"))),
+            logList = listOf(
+                previewEntry(),
+                previewEntry("sample_456", ForwardingStatus.pending()),
+                previewEntry("sample_789", ForwardingStatus(isSuccess = false, statusCode = 502, errorMessage = "Bad Gateway")),
+                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused"))
+            ),
             header = FastListenerHeader(true, true, "http://192.168.1.100:8080/api/pushes"),
             searchQuery = "", statusFilter = NotificationStatusFilter.ALL, selectedId = "sample_123", onAction = {}
         )
@@ -474,5 +593,22 @@ private fun FastNotificationListPanePreview() {
 private fun FastNotificationEmptyPreview() {
     MuxTheme(dynamicColor = false) {
         FastNotificationListPane(emptyList(), FastListenerHeader(), "meeting", NotificationStatusFilter.SUCCESS, null, {})
+    }
+}
+
+@Preview(name = "List dark", showBackground = true, widthDp = 400, heightDp = 800, backgroundColor = 0xFF101415)
+@Composable
+private fun FastNotificationListDarkPreview() {
+    MuxTheme(darkTheme = true, dynamicColor = false) {
+        FastNotificationListPane(
+            logList = listOf(
+                previewEntry(),
+                previewEntry("sample_456", ForwardingStatus.pending()),
+                previewEntry("sample_789", ForwardingStatus(isSuccess = false, statusCode = 502, errorMessage = "Bad Gateway")),
+                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused"))
+            ),
+            header = FastListenerHeader(true, true, "http://192.168.1.100:8080/api/pushes"),
+            searchQuery = "", statusFilter = NotificationStatusFilter.ALL, selectedId = "sample_123", onAction = {}
+        )
     }
 }

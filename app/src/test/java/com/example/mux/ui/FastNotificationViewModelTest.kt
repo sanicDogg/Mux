@@ -140,6 +140,21 @@ class FastNotificationViewModelTest {
     }
 
     @Test
+    fun testListIsSortedNewestPostTimeFirst() = runTest(testDispatcher) {
+        subscribeAll()
+
+        logRepository.addLog(NotificationLogEntry(payloadOf("newest", postTime = 1_000), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("oldest", postTime = 600), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("middle", postTime = 700), ForwardingStatus(isSuccess = true)))
+
+        val ids = viewModel.logList.value.map { it.payload.id }
+        assertEquals(listOf("newest", "middle", "oldest"), ids)
+
+        viewModel.onAction(FastNotificationAction.FilterStatus(NotificationStatusFilter.SUCCESS))
+        assertEquals(listOf("newest", "middle", "oldest"), viewModel.logList.value.map { it.payload.id })
+    }
+
+    @Test
     fun testStatusFiltering() = runTest(testDispatcher) {
         subscribeAll()
 

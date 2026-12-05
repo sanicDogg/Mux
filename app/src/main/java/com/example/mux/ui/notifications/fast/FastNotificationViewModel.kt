@@ -174,10 +174,6 @@ class FastNotificationViewModel(
         }
     }
 
-    /**
-     * De-duplicates by [NotificationPayload.id] (latest wins — the repository emits
-     * newest-first) and applies the search query + status filter in one pass.
-     */
     private fun filterLogs(
         logs: List<NotificationLogEntry>,
         query: String,
@@ -202,6 +198,8 @@ class FastNotificationViewModel(
 
             result.add(entry)
         }
+        // Newest first, independent of the order the entries arrived in.
+        result.sortByDescending { it.payload.postTime }
         return result
     }
 
