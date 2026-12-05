@@ -3,14 +3,20 @@ package com.example.mux.ui.main
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -22,7 +28,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -82,12 +87,14 @@ import com.example.mux.ui.notifications.fast.FastNotificationViewModel
 import com.example.mux.ui.settings.SettingsScreen
 import com.example.mux.ui.settings.SettingsViewModel
 import com.example.mux.ui.theme.spacing
-import kotlin.math.abs
 
 /** Minimum accessible touch target for the floating bar's icon tabs. */
 private val FloatingBarTabSize = 48.dp
 private val FloatingBarIconSize = 24.dp
 private val FloatingBarBottomMargin = 12.dp
+
+/** How far the tab icon dips while it is pressed, for tactile tap feedback. */
+private const val FloatingBarPressedIconScale = 0.85f
 
 @Composable
 fun MainScreen(
@@ -184,48 +191,40 @@ private fun AppScaffold(
     val pagerState = rememberPagerState(
         initialPage = destinations.indexOf(destination).coerceAtLeast(0)
     ) { destinations.size }
-    val pagerAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
 
     val latestDestination by rememberUpdatedState(destination)
     val latestOnNavigate by rememberUpdatedState(onNavigate)
+    // Set the instant a tab is tapped so the pill highlight never waits for the pager.
     var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
 
     val activeTabIndex = programmaticTargetPage ?: pagerState.currentPage
     val displayedDestination = if (isDetail) destination else destinations[activeTabIndex]
 
-    // Sync user swipe -> ViewModel
+    // User swipe -> ViewModel. Gesture driven paging keeps its smooth slide animation.
     LaunchedEffect(pagerState, destinations) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             val settled = destinations[page]
-            if (latestDestination.isPrimary && latestDestination != settled && programmaticTargetPage == null) {
+            if (programmaticTargetPage == null &&
+                latestDestination.isPrimary &&
+                latestDestination != settled
+            ) {
                 latestOnNavigate(settled)
             }
         }
     }
 
-    // Single source of truth: ViewModel destination change -> animate Pager
     LaunchedEffect(destination, pagerState) {
         val index = destinations.indexOf(destination)
-        if (index >= 0 && index != pagerState.currentPage) {
-            programmaticTargetPage = index
-            try {
-                if (abs(index - pagerState.currentPage) > 1) {
-                    pagerAlpha.animateTo(
-                        targetValue = 0f,
-                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 100)
-                    )
-                    pagerState.scrollToPage(index)
-                    pagerAlpha.animateTo(
-                        targetValue = 1f,
-                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 150)
-                    )
-                } else {
-                    pagerState.animateScrollToPage(index)
-                }
-            } finally {
-                pagerAlpha.snapTo(1f)
-                programmaticTargetPage = null
-            }
+        if (index < 0) return@LaunchedEffect
+        if (index == pagerState.currentPage) {
+            programmaticTargetPage = null
+            return@LaunchedEffect
+        }
+        programmaticTargetPage = index
+        try {
+            pagerState.scrollToPage(index)
+        } finally {
+            programmaticTargetPage = null
         }
     }
     Scaffold(
@@ -313,7 +312,10 @@ private fun AppScaffold(
                     FloatingNavigationBar(
                         destinations = destinations,
                         selectedDestination = destinations[activeTabIndex],
-                        onTabSelected = { tab -> onNavigate(tab) }
+                        onTabSelected = { tab ->
+                            programmaticTargetPage = destinations.indexOf(tab)
+                            onNavigate(tab)
+                        }
                     )
                 }
             }
@@ -329,9 +331,8 @@ private fun AppScaffold(
                 HorizontalPager(
                     state = pagerState,
                     userScrollEnabled = !isDetailActive,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = pagerAlpha.value }
+                    beyondViewportPageCount = destinations.size,
+                    modifier = Modifier.fillMaxSize()
                 ) { page ->
                     MuxScreenContent(
                         destination = destinations[page],
@@ -448,47 +449,73 @@ private fun FloatingNavigationBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             destinations.forEach { destination ->
-                val isSelected = destination == selectedDestination
-                val label = stringResource(destination.titleRes)
-                Box(
-                    modifier = Modifier
-                        .size(FloatingBarTabSize)
-                        .clip(CircleShape)
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.secondaryContainer
-                            else Color.Transparent
-                        )
-                        .clickable(role = Role.Tab) { onTabSelected(destination) }
-                        .semantics {
-                            contentDescription = label
-                            selected = isSelected
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null,
-                        tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(FloatingBarIconSize)
-                    )
-                }
+                FloatingNavigationTab(
+                    destination = destination,
+                    isSelected = destination == selectedDestination,
+                    onClick = { onTabSelected(destination) }
+                )
             }
         }
     }
 }
 
 /**
- * Tab-switch scroll that never flashes intermediate pages: adjacent targets animate
- * normally, while multi-tab jumps snap to the page next to the target first and then
- * animate the final single step, preserving directional slide motion.
+ * A single icon tab with an Instagram-style press response: the icon dips to
+ * [FloatingBarPressedIconScale] while pressed and springs back with a slight overshoot.
+ * The selection indicator itself is not animated, so the highlight is immediate.
  */
-private suspend fun PagerState.smartScrollToPage(index: Int) {
-    if (abs(index - currentPage) > 1) {
-        val preTarget = if (index > currentPage) index - 1 else index + 1
-        scrollToPage(preTarget)
+@Composable
+private fun FloatingNavigationTab(
+    destination: MuxDestination,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val label = stringResource(destination.titleRes)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val iconScale by animateFloatAsState(
+        targetValue = if (isPressed) FloatingBarPressedIconScale else 1f,
+        // Stiff and slightly bouncy: snaps down and back within a couple of frames.
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "FloatingTabIconScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(FloatingBarTabSize)
+            .clip(CircleShape)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                else Color.Transparent
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .semantics {
+                contentDescription = label
+                selected = isSelected
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = destination.icon,
+            contentDescription = null,
+            tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(FloatingBarIconSize)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
+        )
     }
-    animateScrollToPage(index)
 }
 
 @Composable
