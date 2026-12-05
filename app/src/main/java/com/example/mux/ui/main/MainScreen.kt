@@ -448,6 +448,7 @@ private fun MuxScreenContent(
         )
         MuxDestination.SETTINGS -> SettingsScreen(
             viewModel = settingsViewModel,
+            isNotificationListenerGranted = isNotificationListenerGranted,
             snackbarHostState = snackbarHostState,
             modifier = modifier,
             bottomInset = bottomInset

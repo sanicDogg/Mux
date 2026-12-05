@@ -68,6 +68,7 @@ import com.example.mux.ui.theme.spacing
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    isNotificationListenerGranted: Boolean,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
     bottomInset: Dp = 0.dp,
@@ -75,7 +76,6 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    LaunchedEffect(Unit) { viewModel.checkPermission(context) }
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
             snackbarHostState?.showSnackbar(msg)
@@ -85,6 +85,7 @@ fun SettingsScreen(
 
     SettingsContent(
         state = state,
+        isNotificationListenerGranted = isNotificationListenerGranted,
         onGrantPermissionClick = {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -109,6 +110,7 @@ fun SettingsScreen(
 @Composable
 fun SettingsContent(
     state: SettingsUiState,
+    isNotificationListenerGranted: Boolean,
     onGrantPermissionClick: () -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
@@ -142,7 +144,7 @@ fun SettingsContent(
             .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        if (!state.isNotificationListenerGranted) {
+        if (!isNotificationListenerGranted) {
             PermissionBanner(isGranted = false, onGrantClick = onGrantPermissionClick)
         }
 
@@ -427,14 +429,17 @@ private fun previewSettingsState() = SettingsUiState(
     isNotificationForwardingEnabled = true,
     deviceStateUrl = "http://192.168.1.100:8080/api/device-state",
     isDeviceStateForwardingEnabled = true,
-    packageRules = listOf("com.whatsapp", "com.telegram"),
-    isNotificationListenerGranted = true
+    packageRules = listOf("com.whatsapp", "com.telegram")
 )
 
 @Composable
-private fun SettingsPreviewContent(showPackageFiltering: Boolean = false) {
+private fun SettingsPreviewContent(
+    showPackageFiltering: Boolean = false,
+    isNotificationListenerGranted: Boolean = true
+) {
     SettingsContent(
         state = previewSettingsState(),
+        isNotificationListenerGranted = isNotificationListenerGranted,
         onGrantPermissionClick = {}, onSaveServerUrl = {}, onSaveApiKey = {},
         onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
         onToggleDeviceStateForwarding = {}, onToggleClipboardCapture = {},
@@ -455,4 +460,12 @@ private fun SettingsScreenPreview() {
 @Composable
 private fun SettingsPackageRulesPreview() {
     MuxTheme(dynamicColor = false) { SettingsPreviewContent(showPackageFiltering = true) }
+}
+
+@Preview(name = "Permission missing", showBackground = true, widthDp = 360, heightDp = 900)
+@Composable
+private fun SettingsPermissionBannerPreview() {
+    MuxTheme(dynamicColor = false) {
+        SettingsPreviewContent(isNotificationListenerGranted = false)
+    }
 }
