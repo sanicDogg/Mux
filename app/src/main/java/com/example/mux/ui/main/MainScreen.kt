@@ -49,14 +49,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -82,11 +82,12 @@ import com.example.mux.ui.notifications.fast.FastNotificationViewModel
 import com.example.mux.ui.settings.SettingsScreen
 import com.example.mux.ui.settings.SettingsViewModel
 import com.example.mux.ui.theme.spacing
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** Minimum accessible touch target for the floating bar's icon tabs. */
 private val FloatingBarTabSize = 48.dp
+private val FloatingBarIconSize = 24.dp
+private val FloatingBarBottomMargin = 12.dp
 
 @Composable
 fun MainScreen(
@@ -101,14 +102,19 @@ fun MainScreen(
     // compact height (and a small smallestScreenWidthDp), so it keeps the pager + floating bar.
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600 &&
-        windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) &&
-        windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+            windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) &&
+            windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     val isCompact = !isTablet
     val snackbarHostState = remember { SnackbarHostState() }
     val destinations = remember { MuxDestination.primaryEntries }
     val latestOnAction by rememberUpdatedState(onAction)
+
+    // Initialize screen ViewModels at the top level rather than inside conditional branches
     val dashboardViewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory())
     val fastNotificationViewModel: FastNotificationViewModel = viewModel(factory = FastNotificationViewModel.Factory())
+    val deviceStateViewModel: DeviceStateViewModel = viewModel(factory = DeviceStateViewModel.Factory())
+    val settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory())
+
     val notificationSelection by fastNotificationViewModel.selectedId.collectAsStateWithLifecycle()
     val isTerminalInspectorOpen = currentDestination == MuxDestination.TERMINAL_INSPECTOR
     val isNotificationInspectorOpen =
@@ -123,10 +129,17 @@ fun MainScreen(
     BackHandler(enabled = isTerminalInspectorOpen) {
         onAction(MainAction.Navigate(MuxDestination.DASHBOARD))
     }
+    BackHandler(enabled = isNotificationInspectorOpen) {
+        fastNotificationViewModel.onAction(FastNotificationAction.SelectEntry(null))
+    }
 
     Row(modifier = modifier.fillMaxSize()) {
         if (!isCompact) {
-            AppNavigationRail(destinations, currentDestination) { onAction(MainAction.Navigate(it)) }
+            AppNavigationRail(
+                destinations = destinations,
+                currentDestination = currentDestination,
+                onNavigate = { onAction(MainAction.Navigate(it)) }
+            )
         }
         AppScaffold(
             destinations = destinations,
@@ -136,6 +149,9 @@ fun MainScreen(
             isNotificationListenerGranted = uiState.isNotificationListenerGranted,
             dashboardViewModel = dashboardViewModel,
             fastNotificationViewModel = fastNotificationViewModel,
+            deviceStateViewModel = deviceStateViewModel,
+            settingsViewModel = settingsViewModel,
+            notificationSelection = notificationSelection,
             isTerminalInspectorOpen = isTerminalInspectorOpen,
             isNotificationInspectorOpen = isNotificationInspectorOpen,
             onNavigate = { onAction(MainAction.Navigate(it)) },
@@ -154,20 +170,22 @@ private fun AppScaffold(
     isNotificationListenerGranted: Boolean,
     dashboardViewModel: DashboardViewModel,
     fastNotificationViewModel: FastNotificationViewModel,
+    deviceStateViewModel: DeviceStateViewModel,
+    settingsViewModel: SettingsViewModel,
+    notificationSelection: String?, // Replace String with your actual ID type if different (e.g., Long/Int)
     isTerminalInspectorOpen: Boolean,
     isNotificationInspectorOpen: Boolean,
     onNavigate: (MuxDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
     val isDetail = !destination.isPrimary
     val isDetailActive = isTerminalInspectorOpen || isNotificationInspectorOpen
-    val notificationSelection by fastNotificationViewModel.selectedId.collectAsStateWithLifecycle()
-    val isInspectorOpen = destination == MuxDestination.NOTIFICATIONS_FAST && notificationSelection != null
 
     val pagerState = rememberPagerState(
         initialPage = destinations.indexOf(destination).coerceAtLeast(0)
     ) { destinations.size }
+    val pagerAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+
     val latestDestination by rememberUpdatedState(destination)
     val latestOnNavigate by rememberUpdatedState(onNavigate)
     var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
@@ -175,31 +193,41 @@ private fun AppScaffold(
     val activeTabIndex = programmaticTargetPage ?: pagerState.currentPage
     val displayedDestination = if (isDetail) destination else destinations[activeTabIndex]
 
-    suspend fun jumpToTab(index: Int) {
-        programmaticTargetPage = index
-        try {
-            pagerState.smartScrollToPage(index)
-        } finally {
-            programmaticTargetPage = null
-        }
-    }
-
+    // Sync user swipe -> ViewModel
     LaunchedEffect(pagerState, destinations) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             val settled = destinations[page]
-            if (latestDestination.isPrimary && latestDestination != settled) {
+            if (latestDestination.isPrimary && latestDestination != settled && programmaticTargetPage == null) {
                 latestOnNavigate(settled)
             }
         }
     }
 
+    // Single source of truth: ViewModel destination change -> animate Pager
     LaunchedEffect(destination, pagerState) {
         val index = destinations.indexOf(destination)
         if (index >= 0 && index != pagerState.currentPage) {
-            jumpToTab(index)
+            programmaticTargetPage = index
+            try {
+                if (abs(index - pagerState.currentPage) > 1) {
+                    pagerAlpha.animateTo(
+                        targetValue = 0f,
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 100)
+                    )
+                    pagerState.scrollToPage(index)
+                    pagerAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 150)
+                    )
+                } else {
+                    pagerState.animateScrollToPage(index)
+                }
+            } finally {
+                pagerAlpha.snapTo(1f)
+                programmaticTargetPage = null
+            }
         }
     }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -208,7 +236,7 @@ private fun AppScaffold(
                 title = {
                     Text(
                         text = stringResource(
-                            if (isInspectorOpen) R.string.inspector_title else displayedDestination.titleRes
+                            if (isNotificationInspectorOpen) R.string.inspector_title else displayedDestination.titleRes
                         ),
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
@@ -217,13 +245,21 @@ private fun AppScaffold(
                 },
                 navigationIcon = {
                     when {
-                        isInspectorOpen -> IconButton(
+                        isNotificationInspectorOpen -> IconButton(
                             onClick = { fastNotificationViewModel.onAction(FastNotificationAction.SelectEntry(null)) }
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.acc_back)
+                            )
                         }
-                        isDetail -> IconButton(onClick = { onNavigate(MuxDestination.DASHBOARD) }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
+                        isDetail -> IconButton(
+                            onClick = { onNavigate(MuxDestination.DASHBOARD) }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.acc_back)
+                            )
                         }
                     }
                 },
@@ -232,19 +268,20 @@ private fun AppScaffold(
                         when (action) {
                             MuxHeaderAction.CLEAR_NOTIFICATION_LOGS -> IconButton(
                                 onClick = {
-                                    val selectedId = notificationSelection
-                                    if (isInspectorOpen && selectedId != null) {
-                                        fastNotificationViewModel.onAction(FastNotificationAction.DeleteEntry(selectedId))
+                                    if (isNotificationInspectorOpen && notificationSelection != null) {
+                                        fastNotificationViewModel.onAction(
+                                            FastNotificationAction.DeleteEntry(notificationSelection)
+                                        )
                                     } else {
                                         fastNotificationViewModel.onAction(FastNotificationAction.ClearLogs)
                                     }
                                 }
                             ) {
                                 Icon(
-                                    imageVector = if (isInspectorOpen) Icons.Outlined.Delete
+                                    imageVector = if (isNotificationInspectorOpen) Icons.Outlined.Delete
                                     else Icons.Outlined.DeleteSweep,
                                     contentDescription = stringResource(
-                                        if (isInspectorOpen) R.string.acc_delete_notification
+                                        if (isNotificationInspectorOpen) R.string.acc_delete_notification
                                         else action.contentDescriptionRes
                                     )
                                 )
@@ -270,15 +307,13 @@ private fun AppScaffold(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = FloatingBarBottomMargin),
                     contentAlignment = Alignment.Center
                 ) {
                     FloatingNavigationBar(
                         destinations = destinations,
                         selectedDestination = destinations[activeTabIndex],
-                        onTabSelected = { tab ->
-                            scope.launch { jumpToTab(destinations.indexOf(tab)) }
-                        }
+                        onTabSelected = { tab -> onNavigate(tab) }
                     )
                 }
             }
@@ -293,17 +328,20 @@ private fun AppScaffold(
             Box(contentModifier) {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = destinations.size,
                     userScrollEnabled = !isDetailActive,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = pagerAlpha.value }
                 ) { page ->
                     MuxScreenContent(
-                        destinations[page],
-                        isNotificationListenerGranted,
-                        snackbarHostState,
-                        dashboardViewModel,
-                        fastNotificationViewModel,
-                        onNavigate
+                        destination = destinations[page],
+                        isNotificationListenerGranted = isNotificationListenerGranted,
+                        snackbarHostState = snackbarHostState,
+                        dashboardViewModel = dashboardViewModel,
+                        fastNotificationViewModel = fastNotificationViewModel,
+                        deviceStateViewModel = deviceStateViewModel,
+                        settingsViewModel = settingsViewModel,
+                        onNavigate = onNavigate
                     )
                 }
                 AnimatedVisibility(
@@ -316,12 +354,14 @@ private fun AppScaffold(
                         color = MaterialTheme.colorScheme.background
                     ) {
                         MuxScreenContent(
-                            MuxDestination.TERMINAL_INSPECTOR,
-                            isNotificationListenerGranted,
-                            snackbarHostState,
-                            dashboardViewModel,
-                            fastNotificationViewModel,
-                            onNavigate
+                            destination = MuxDestination.TERMINAL_INSPECTOR,
+                            isNotificationListenerGranted = isNotificationListenerGranted,
+                            snackbarHostState = snackbarHostState,
+                            dashboardViewModel = dashboardViewModel,
+                            fastNotificationViewModel = fastNotificationViewModel,
+                            deviceStateViewModel = deviceStateViewModel,
+                            settingsViewModel = settingsViewModel,
+                            onNavigate = onNavigate
                         )
                     }
                 }
@@ -332,12 +372,20 @@ private fun AppScaffold(
                 modifier = contentModifier,
                 label = "Screen Transition"
             ) { dest ->
-                MuxScreenContent(dest, isNotificationListenerGranted, snackbarHostState, dashboardViewModel, fastNotificationViewModel, onNavigate)
+                MuxScreenContent(
+                    destination = dest,
+                    isNotificationListenerGranted = isNotificationListenerGranted,
+                    snackbarHostState = snackbarHostState,
+                    dashboardViewModel = dashboardViewModel,
+                    fastNotificationViewModel = fastNotificationViewModel,
+                    deviceStateViewModel = deviceStateViewModel,
+                    settingsViewModel = settingsViewModel,
+                    onNavigate = onNavigate
+                )
             }
         }
     }
 }
-
 @Composable
 private fun MuxScreenContent(
     destination: MuxDestination,
@@ -345,6 +393,8 @@ private fun MuxScreenContent(
     snackbarHostState: SnackbarHostState,
     dashboardViewModel: DashboardViewModel,
     fastNotificationViewModel: FastNotificationViewModel,
+    deviceStateViewModel: DeviceStateViewModel,
+    settingsViewModel: SettingsViewModel,
     onNavigate: (MuxDestination) -> Unit
 ) {
     when (destination) {
@@ -357,15 +407,21 @@ private fun MuxScreenContent(
             viewModel = dashboardViewModel,
             snackbarHostState = snackbarHostState
         )
-        MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(viewModel = fastNotificationViewModel, isNotificationListenerGranted = isNotificationListenerGranted, snackbarHostState = snackbarHostState)
-        MuxDestination.DEVICE_STATE -> DeviceStateScreen(viewModel(factory = DeviceStateViewModel.Factory()), snackbarHostState = snackbarHostState)
+        MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(
+            viewModel = fastNotificationViewModel,
+            isNotificationListenerGranted = isNotificationListenerGranted,
+            snackbarHostState = snackbarHostState
+        )
+        MuxDestination.DEVICE_STATE -> DeviceStateScreen(
+            viewModel = deviceStateViewModel,
+            snackbarHostState = snackbarHostState
+        )
         MuxDestination.SETTINGS -> SettingsScreen(
-            viewModel = viewModel(factory = SettingsViewModel.Factory()),
+            viewModel = settingsViewModel,
             snackbarHostState = snackbarHostState
         )
     }
 }
-
 /**
  * Instagram-style compact floating navigation: a centered pill of icon-only tabs.
  * Each tab keeps a 48dp touch target; selection is shown with a tonal circle
@@ -414,7 +470,7 @@ private fun FloatingNavigationBar(
                         contentDescription = null,
                         tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(FloatingBarIconSize)
                     )
                 }
             }
