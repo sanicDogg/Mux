@@ -11,6 +11,7 @@ sealed interface FastNotificationAction {
     data class FilterStatus(val status: NotificationStatusFilter) : FastNotificationAction
     data class SelectEntry(val id: String?) : FastNotificationAction
     data class ResendNotification(val id: String) : FastNotificationAction
+    data class DeleteEntry(val id: String) : FastNotificationAction
     data object ClearLogs : FastNotificationAction
     data object ClearStatusMessage : FastNotificationAction
     data object FetchActiveNotifications : FastNotificationAction

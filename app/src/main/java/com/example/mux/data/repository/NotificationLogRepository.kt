@@ -36,6 +36,13 @@ interface NotificationLogRepository {
      */
     fun updateStatus(id: String, status: ForwardingStatus)
 
+    /**
+     * Removes the single entry with the given payload [id]. Used by the inspector's
+     * delete action so removing the open notification never wipes the whole log.
+     * No-op when the id is unknown.
+     */
+    fun removeLog(id: String)
+
     fun clearLogs()
 }
 
@@ -64,20 +71,16 @@ class InMemoryNotificationLogRepository : NotificationLogRepository {
     }
 
     override fun updateStatus(id: String, status: ForwardingStatus) {
-        var changed = false
         val updated = logList.map { entry ->
-            if (entry.payload.id == id) {
-                changed = true
-                entry.copy(status = status)
-            } else {
-                entry
-            }
-        }
-        if (!changed) return
-
+            if (entry.payload.id == id) entry.copy(status = status) else entry
+        }.toTypedArray()
         logList.clear()
         logList.addAll(updated)
         publish()
+    }
+
+    override fun removeLog(id: String) {
+        if (logList.removeIf { it.payload.id == id }) publish()
     }
 
     override fun clearLogs() {

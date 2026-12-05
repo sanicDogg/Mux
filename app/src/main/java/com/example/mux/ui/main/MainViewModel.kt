@@ -1,10 +1,10 @@
 package com.example.mux.ui.main
 
 import android.app.Application
-import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.mux.service.NotificationAccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,10 +23,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun checkNotificationListener() {
-        val context = getApplication<Application>()
-        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-        val isGranted = flat != null && flat.contains(context.packageName)
-        
+        val isGranted = NotificationAccess.isGranted(getApplication())
         _uiState.update { it.copy(isNotificationListenerGranted = isGranted) }
     }
 

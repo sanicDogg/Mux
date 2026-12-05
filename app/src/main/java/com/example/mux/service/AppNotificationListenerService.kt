@@ -9,6 +9,7 @@ import android.util.Log
 import com.example.mux.data.collector.NotificationDataCollector
 import com.example.mux.data.forwarder.DataForwarder
 import com.example.mux.data.forwarder.KtorDataForwarder
+import com.example.mux.data.forwarder.toForwardingStatus
 import com.example.mux.MuxApplication
 import com.example.mux.data.model.DeviceStatePayload
 import com.example.mux.data.model.DeviceStateTrigger
@@ -99,13 +100,11 @@ class AppNotificationListenerService : NotificationListenerService() {
                 Log.d(TAG, "Captured notification from $pkgName. Forwarding payload: $jsonPayload")
 
                 val result = dataForwarder.forwardNotification(jsonPayload)
-                val status = if (result.isSuccess) {
+                val status = result.toForwardingStatus()
+                if (result.isSuccess) {
                     Log.i(TAG, "Successfully forwarded notification payload for ${payload.id}")
-                    ForwardingStatus(isSuccess = true)
                 } else {
-                    val err = result.exceptionOrNull()?.message ?: "Unknown error"
-                    Log.e(TAG, "Failed to forward notification payload for ${payload.id}: $err")
-                    ForwardingStatus(isSuccess = false, errorMessage = err)
+                    Log.e(TAG, "Failed to forward notification payload for ${payload.id}: ${status.errorMessage}")
                 }
 
                 logRepository.updateStatus(payload.id, status)
@@ -171,13 +170,11 @@ class AppNotificationListenerService : NotificationListenerService() {
         Log.d(TAG, "Captured active notifications. Forwarding array payload: $jsonPayloadArray")
 
         val result = dataForwarder.forwardNotification(jsonPayloadArray)
-        val status = if (result.isSuccess) {
+        val status = result.toForwardingStatus()
+        if (result.isSuccess) {
             Log.i(TAG, "Successfully forwarded array payload of ${payloads.size} active notifications")
-            ForwardingStatus(isSuccess = true)
         } else {
-            val err = result.exceptionOrNull()?.message ?: "Unknown error"
-            Log.e(TAG, "Failed to forward array payload of ${payloads.size} active notifications: $err")
-            ForwardingStatus(isSuccess = false, errorMessage = err)
+            Log.e(TAG, "Failed to forward array payload of ${payloads.size} active notifications: ${status.errorMessage}")
         }
 
         payloads.forEach { logRepository.updateStatus(it.id, status) }

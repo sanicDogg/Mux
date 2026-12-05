@@ -2,11 +2,11 @@ package com.example.mux.ui.components
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -24,10 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.example.mux.R
 import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.spacing
 
 @Composable
 fun PermissionBanner(
@@ -38,39 +39,41 @@ fun PermissionBanner(
     if (isGranted) return
 
     val context = LocalContext.current
+    val spacing = MaterialTheme.spacing
 
     Card(
         modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(spacing.contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(spacing.itemGap),
+            verticalAlignment = Alignment.Top
         ) {
+            // Decorative: the adjacent title already names the problem.
             Icon(
                 imageVector = Icons.Rounded.NotificationsOff,
-                contentDescription = "Notification Listener Permission Required",
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.error
             )
-            Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Notification Listener Access Required",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = stringResource(R.string.permission_banner_title),
+                    style = MaterialTheme.typography.titleMedium
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.padding(top = spacing.microGap))
                 Text(
-                    text = "Grant notification listener permission in system settings to enable notification interception and forwarding.",
+                    text = stringResource(R.string.permission_banner_body),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.padding(top = spacing.itemGap))
                 Button(
                     onClick = {
                         if (onGrantClick != null) {
@@ -91,18 +94,23 @@ fun PermissionBanner(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = null
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Grant Permission in Settings")
+                    Spacer(modifier = Modifier.width(spacing.iconGap))
+                    Text(text = stringResource(R.string.permission_banner_action))
                 }
             }
         }
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Compact large font", showBackground = true, widthDp = 360, fontScale = 1.5f)
+@Preview(name = "Normal", showBackground = true, widthDp = 420)
 @Composable
-fun PermissionBannerPreview() {
-    MuxTheme {
-        PermissionBanner(isGranted = false)
+private fun PermissionBannerPreview() {
+    MuxTheme(dynamicColor = false) {
+        PermissionBanner(
+            isGranted = false,
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+            onGrantClick = {}
+        )
     }
 }

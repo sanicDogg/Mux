@@ -6,7 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mux.MuxApplication
 import com.example.mux.data.forwarder.DataForwarder
-import com.example.mux.data.model.ForwardingStatus
+import com.example.mux.data.forwarder.toForwardingStatus
 import com.example.mux.data.model.NotificationPayload
 import com.example.mux.data.repository.NotificationLogEntry
 import com.example.mux.data.repository.NotificationLogRepository
@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -74,6 +75,13 @@ class FastNotificationViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _statusFilter = MutableStateFlow(NotificationStatusFilter.ALL)
     private val _selectedId = MutableStateFlow<String?>(null)
+
+    /**
+     * Currently selected notification ID, exposed standalone so the app shell can put the
+     * single [androidx.compose.material3.TopAppBar] into "inspector" mode (title + back)
+     * without collecting the whole [FastNotificationUiState].
+     */
+    val selectedId: StateFlow<String?> = _selectedId.asStateFlow()
     private val _isResending = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
 
@@ -159,6 +167,10 @@ class FastNotificationViewModel(
             is FastNotificationAction.FilterStatus -> _statusFilter.value = action.status
             is FastNotificationAction.SelectEntry -> _selectedId.value = action.id
             is FastNotificationAction.ResendNotification -> resendNotification(action.id)
+            is FastNotificationAction.DeleteEntry -> {
+                notificationLogRepository.removeLog(action.id)
+                if (_selectedId.value == action.id) _selectedId.value = null
+            }
             FastNotificationAction.ClearLogs -> {
                 notificationLogRepository.clearLogs()
                 _selectedId.value = null
@@ -174,10 +186,6 @@ class FastNotificationViewModel(
         }
     }
 
-    /**
-     * De-duplicates by [NotificationPayload.id] (latest wins — the repository emits
-     * newest-first) and applies the search query + status filter in one pass.
-     */
     private fun filterLogs(
         logs: List<NotificationLogEntry>,
         query: String,
@@ -202,6 +210,8 @@ class FastNotificationViewModel(
 
             result.add(entry)
         }
+        // Newest first, independent of the order the entries arrived in.
+        result.sortByDescending { it.payload.postTime }
         return result
     }
 
@@ -255,13 +265,11 @@ class FastNotificationViewModel(
                 val targetUrl = settingsRepository.getServerUrl()
                 val result = dataForwarder.forwardDataToEndpoint(jsonPayload, targetUrl)
 
-                val newStatus = if (result.isSuccess) {
-                    _statusMessage.value = "Payload forwarded successfully to $targetUrl"
-                    ForwardingStatus(isSuccess = true)
+                val newStatus = result.toForwardingStatus()
+                _statusMessage.value = if (result.isSuccess) {
+                    "Payload forwarded successfully to $targetUrl"
                 } else {
-                    val errorMsg = result.exceptionOrNull()?.message ?: "Unknown error"
-                    _statusMessage.value = "Resend failed: $errorMsg"
-                    ForwardingStatus(isSuccess = false, errorMessage = errorMsg)
+                    "Resend failed: ${newStatus.errorMessage}"
                 }
 
                 val newEntry = NotificationLogEntry(

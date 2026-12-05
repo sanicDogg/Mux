@@ -140,6 +140,21 @@ class FastNotificationViewModelTest {
     }
 
     @Test
+    fun testListIsSortedNewestPostTimeFirst() = runTest(testDispatcher) {
+        subscribeAll()
+
+        logRepository.addLog(NotificationLogEntry(payloadOf("newest", postTime = 1_000), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("oldest", postTime = 600), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("middle", postTime = 700), ForwardingStatus(isSuccess = true)))
+
+        val ids = viewModel.logList.value.map { it.payload.id }
+        assertEquals(listOf("newest", "middle", "oldest"), ids)
+
+        viewModel.onAction(FastNotificationAction.FilterStatus(NotificationStatusFilter.SUCCESS))
+        assertEquals(listOf("newest", "middle", "oldest"), viewModel.logList.value.map { it.payload.id })
+    }
+
+    @Test
     fun testStatusFiltering() = runTest(testDispatcher) {
         subscribeAll()
 
@@ -294,6 +309,43 @@ class FastNotificationViewModelTest {
         assertTrue(viewModel.logList.value.isEmpty())
         assertNull(viewModel.uiState.value.selectedEntry)
         assertNull(viewModel.uiState.value.selectedJson)
+    }
+
+    @Test
+    fun testDeleteEntryRemovesOnlySelectedAndClosesInspector() = runTest(testDispatcher) {
+        subscribeAll()
+
+        logRepository.addLog(NotificationLogEntry(payloadOf("keep"), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("drop"), ForwardingStatus(isSuccess = true)))
+        viewModel.onAction(FastNotificationAction.SelectEntry("drop"))
+        assertEquals("drop", viewModel.uiState.value.selectedEntry?.payload?.id)
+
+        viewModel.onAction(FastNotificationAction.DeleteEntry("drop"))
+
+        // Only the targeted entry is gone; the rest of the log survives.
+        val remaining = viewModel.logList.value
+        assertEquals(1, remaining.size)
+        assertEquals("keep", remaining[0].payload.id)
+        // The inspector closes because the open entry no longer exists.
+        assertNull(viewModel.selectedId.value)
+        assertNull(viewModel.uiState.value.selectedEntry)
+        assertNull(viewModel.uiState.value.selectedJson)
+    }
+
+    @Test
+    fun testDeleteEntryKeepsSelectionForOtherEntry() = runTest(testDispatcher) {
+        subscribeAll()
+
+        logRepository.addLog(NotificationLogEntry(payloadOf("open"), ForwardingStatus(isSuccess = true)))
+        logRepository.addLog(NotificationLogEntry(payloadOf("other"), ForwardingStatus(isSuccess = true)))
+        viewModel.onAction(FastNotificationAction.SelectEntry("open"))
+
+        viewModel.onAction(FastNotificationAction.DeleteEntry("other"))
+
+        // Deleting a different row must not disturb the inspector.
+        assertEquals("open", viewModel.selectedId.value)
+        assertEquals("open", viewModel.uiState.value.selectedEntry?.payload?.id)
+        assertEquals(1, viewModel.logList.value.size)
     }
 
     @Test

@@ -1,7 +1,5 @@
 package com.example.mux.ui.settings
 
-import android.content.Context
-import android.provider.Settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -26,7 +24,6 @@ data class SettingsUiState(
     val isBlacklistMode: Boolean = true,
     val isSmsForwardingEnabled: Boolean = false,
     val isCallLogForwardingEnabled: Boolean = false,
-    val isNotificationListenerGranted: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -44,7 +41,6 @@ private data class LocalRuleSettings(
     val isBlacklistMode: Boolean,
     val isSmsForwardingEnabled: Boolean,
     val isCallLogForwardingEnabled: Boolean,
-    val isNotificationListenerGranted: Boolean,
     val statusMessage: String?
 )
 
@@ -58,7 +54,6 @@ class SettingsViewModel(
     private val _isBlacklistMode = MutableStateFlow(true)
     private val _isSmsForwardingEnabled = MutableStateFlow(false)
     private val _isCallLogForwardingEnabled = MutableStateFlow(false)
-    private val _isNotificationListenerGranted = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
 
     private val repoSettingsFlow = combine(
@@ -85,15 +80,13 @@ class SettingsViewModel(
         _packageRules,
         _isBlacklistMode,
         _isSmsForwardingEnabled,
-        _isCallLogForwardingEnabled,
-        _isNotificationListenerGranted
-    ) { rules, isBlacklist, sms, callLog, granted ->
+        _isCallLogForwardingEnabled
+    ) { rules, isBlacklist, sms, callLog ->
         LocalRuleSettings(
             packageRules = rules,
             isBlacklistMode = isBlacklist,
             isSmsForwardingEnabled = sms,
             isCallLogForwardingEnabled = callLog,
-            isNotificationListenerGranted = granted,
             statusMessage = _statusMessage.value
         )
     }
@@ -114,7 +107,6 @@ class SettingsViewModel(
             isBlacklistMode = local.isBlacklistMode,
             isSmsForwardingEnabled = local.isSmsForwardingEnabled,
             isCallLogForwardingEnabled = local.isCallLogForwardingEnabled,
-            isNotificationListenerGranted = local.isNotificationListenerGranted,
             statusMessage = msg
         )
     }.stateIn(
@@ -122,12 +114,6 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SettingsUiState()
     )
-
-    fun checkPermission(context: Context) {
-        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-        val isGranted = flat != null && flat.contains(context.packageName)
-        _isNotificationListenerGranted.value = isGranted
-    }
 
     fun setServerUrl(url: String) {
         viewModelScope.launch {
