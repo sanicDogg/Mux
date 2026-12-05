@@ -4,8 +4,8 @@ import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.mux.R
@@ -17,7 +17,7 @@ enum class MuxDestination(
     val isPrimary: Boolean = true
 ) {
     DASHBOARD(R.string.title_dashboard, Icons.Rounded.Dashboard),
-    NOTIFICATIONS_FAST(R.string.title_notifications_fast, Icons.Rounded.Speed),
+    NOTIFICATIONS_FAST(R.string.title_notifications_fast, Icons.Rounded.Notifications),
     DEVICE_STATE(R.string.title_device_state, Icons.Rounded.Devices),
     SETTINGS(R.string.title_settings, Icons.Rounded.Settings),
 
