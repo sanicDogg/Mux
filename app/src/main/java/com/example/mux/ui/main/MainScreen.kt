@@ -63,6 +63,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -88,6 +90,7 @@ import com.example.mux.ui.notifications.fast.FastNotificationViewModel
 import com.example.mux.ui.settings.SettingsScreen
 import com.example.mux.ui.settings.SettingsViewModel
 import com.example.mux.ui.theme.spacing
+import kotlinx.coroutines.flow.filter
 
 /** Minimum accessible touch target for the floating bar's icon tabs. */
 private val FloatingBarTabSize = 48.dp
@@ -200,6 +203,23 @@ private fun AppScaffold(
 
     val activeTabIndex = programmaticTargetPage ?: pagerState.currentPage
     val displayedDestination = if (isDetail) destination else destinations[activeTabIndex]
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(destination, isDetailActive) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .filter { isScrolling -> isScrolling }
+            .collect {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+    }
 
     // User swipe -> ViewModel. Gesture driven paging keeps its smooth slide animation.
     LaunchedEffect(pagerState, destinations) {
