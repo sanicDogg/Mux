@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,7 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.window.core.layout.WindowWidthSizeClass
+import androidx.window.core.layout.WindowSizeClass
 import com.example.mux.R
 import com.example.mux.ui.dashboard.DashboardScreen
 import com.example.mux.ui.dashboard.DashboardViewModel
@@ -72,7 +73,8 @@ fun MainScreen(
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val currentDestination = uiState.currentDestination
-    val isCompact = currentWindowAdaptiveInfoV2().windowSizeClass.windowWidthSizeClass == WindowWidthSizeClass.COMPACT
+    val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
+    val isCompact = !windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -176,11 +178,22 @@ private fun AppScaffold(
                     destination.headerActions.forEach { action ->
                         when (action) {
                             MuxHeaderAction.CLEAR_NOTIFICATION_LOGS -> IconButton(
-                                onClick = { fastNotificationViewModel.onAction(FastNotificationAction.ClearLogs) }
+                                onClick = {
+                                    val selectedId = notificationSelection
+                                    if (isInspectorOpen && selectedId != null) {
+                                        fastNotificationViewModel.onAction(FastNotificationAction.DeleteEntry(selectedId))
+                                    } else {
+                                        fastNotificationViewModel.onAction(FastNotificationAction.ClearLogs)
+                                    }
+                                }
                             ) {
                                 Icon(
-                                    Icons.Rounded.Delete,
-                                    contentDescription = stringResource(action.contentDescriptionRes)
+                                    imageVector = if (isInspectorOpen) Icons.Outlined.Delete
+                                    else Icons.Outlined.DeleteSweep,
+                                    contentDescription = stringResource(
+                                        if (isInspectorOpen) R.string.acc_delete_notification
+                                        else action.contentDescriptionRes
+                                    )
                                 )
                             }
                         }

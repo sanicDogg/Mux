@@ -42,9 +42,10 @@
     <string name="resend_payload">Resend Payload</string>
     <string name="raw_json_payload">RAW JSON PAYLOAD</string>
     <string name="copy_json_payload">Copy raw JSON payload</string>
-    <string name="expand_json_payload">Expand payload</string>
-    <string name="collapse_json_payload">Collapse payload</string>
+    <string name="share_json_payload">Share raw JSON payload</string>
     <string name="json_payload_copied">Raw JSON payload copied to clipboard</string>
+    <!-- Inspector top app bar: deletes the open notification, not the whole log. -->
+    <string name="acc_delete_notification">Delete this notification</string>
     <string name="none_placeholder">&lt;none&gt;</string>
     <string name="filter_all">All</string>
     <string name="filter_success">Success</string>

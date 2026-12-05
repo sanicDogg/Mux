@@ -1,7 +1,7 @@
 package com.example.mux.ui.components
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import android.content.ClipData
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,44 +10,44 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.mux.R
-import com.example.mux.ui.theme.MuxSemanticColors
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.muxColors
 import com.example.mux.ui.theme.spacing
+import kotlinx.coroutines.launch
 
-/** Line count shown while collapsed; the chevron reveals the rest. */
-private const val CollapsedJsonMaxLines = 8
-
+/**
+ * Read-only, syntax-highlighted JSON console with Copy and Share actions.
+ *
+ * Always dark, and always rendered in full so a payload is never truncated.
+ * [onCopied] fires after the text reaches the clipboard (e.g. to show a snackbar).
+ */
 @Composable
 fun RawJsonPayload(
     json: String,
@@ -56,21 +56,15 @@ fun RawJsonPayload(
 ) {
     val spacing = MaterialTheme.spacing
     val muxColors = MaterialTheme.muxColors
-    // LocalClipboardManager is deprecated in favour of the suspending LocalClipboard;
-    // the synchronous setText path is what we need for a one-tap copy affordance.
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
-    val clipboardLabel = stringResource(R.string.raw_json_payload)
-    val displayText = json.ifBlank { stringResource(R.string.none_placeholder) }
-    val highlighted = remember(displayText, muxColors) { highlightJson(displayText, muxColors) }
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    var isExpanded by rememberSaveable { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isExpanded) 180f else 0f,
-        label = "JsonChevronRotation"
-    )
-    val expandLabel = stringResource(R.string.expand_json_payload)
-    val collapseLabel = stringResource(R.string.collapse_json_payload)
+    val headerLabel = stringResource(R.string.raw_json_payload)
+    val copyLabel = stringResource(R.string.copy_json_payload)
+    val shareLabel = stringResource(R.string.share_json_payload)
+    val displayText = json.ifBlank { stringResource(R.string.none_placeholder) }
+    val highlighted = remember(displayText) { highlightJson(displayText) }
 
     Column(
         modifier = modifier
@@ -81,19 +75,21 @@ fun RawJsonPayload(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = stringResource(R.string.raw_json_payload),
+                text = headerLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = muxColors.terminalSystem,
+                color = muxColors.terminalMuted,
                 modifier = Modifier.weight(1f)
             )
             IconButton(
                 onClick = {
-                    clipboardManager.setText(AnnotatedString(displayText))
-                    onCopied?.invoke()
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(headerLabel, displayText)))
+                        onCopied?.invoke()
+                    }
                 },
                 modifier = Modifier
                     .size(32.dp)
-                    .semantics { contentDescription = clipboardLabel }
+                    .semantics { contentDescription = copyLabel }
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
@@ -103,21 +99,22 @@ fun RawJsonPayload(
                 )
             }
             IconButton(
-                onClick = { isExpanded = !isExpanded },
+                onClick = {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, displayText)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, shareLabel))
+                },
                 modifier = Modifier
                     .size(32.dp)
-                    .semantics {
-                        contentDescription = if (isExpanded) collapseLabel else expandLabel
-                        stateDescription = if (isExpanded) collapseLabel else expandLabel
-                    }
+                    .semantics { contentDescription = shareLabel }
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = Icons.Outlined.Share,
                     contentDescription = null,
                     tint = muxColors.terminalMuted,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .rotate(chevronRotation)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -126,32 +123,43 @@ fun RawJsonPayload(
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = muxColors.terminalText,
-            maxLines = if (isExpanded) Int.MAX_VALUE else CollapsedJsonMaxLines,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize()
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
 
+// ---------------------------------------------------------------------------
+// JSON syntax palette (always rendered on the always-dark terminal surface).
+//
+// The Material role colors cannot be used here: `surfaceContainer*` stays dark in
+// both themes while `onSurface` flips to near-black in light mode, so these tokens
+// are deliberately theme-independent literals tuned for the #14181A console.
+// ---------------------------------------------------------------------------
+
+/** Soft sky-blue: object keys read as structure, not as payload content. */
+private val JsonKeyColor = Color(0xFF7FD1F0)
+
+/** Soft peach-green: string literals carry the actual data. */
+private val JsonStringColor = Color(0xFFA8D98A)
+
+/** Warm amber: numbers, booleans and null stand out as literals. */
+private val JsonLiteralColor = Color(0xFFE8B96A)
+
+/** Muted gray: brackets, braces, colons and commas recede. */
+private val JsonPunctuationColor = Color(0xFF7A8487)
+
 /**
- * Tokenizes a JSON string into a single [AnnotatedString]: keys are highlighted in
- * the terminal accent, string values in the rclone green, numbers/booleans/null in
- * the tuna blue and structural punctuation stays muted.
+ * Tokenizes a JSON string into a single [AnnotatedString].
  *
  * Deliberately a light-weight lexer rather than a full parser — payloads are
  * already valid JSON (or a `toString()` fallback), and this avoids allocating a
  * JsonElement tree on every recomposition.
  */
-private fun highlightJson(
-    json: String,
-    colors: MuxSemanticColors
-): AnnotatedString {
-    val keyStyle = SpanStyle(color = colors.terminalSystem, fontWeight = FontWeight.Medium)
-    val stringStyle = SpanStyle(color = colors.terminalRclone)
-    val literalStyle = SpanStyle(color = colors.terminalTuna)
-    val punctuationStyle = SpanStyle(color = colors.terminalMuted)
+private fun highlightJson(json: String): AnnotatedString {
+    val keyStyle = SpanStyle(color = JsonKeyColor, fontWeight = FontWeight.Medium)
+    val stringStyle = SpanStyle(color = JsonStringColor)
+    val literalStyle = SpanStyle(color = JsonLiteralColor)
+    val punctuationStyle = SpanStyle(color = JsonPunctuationColor)
 
     return buildAnnotatedString {
         var index = 0

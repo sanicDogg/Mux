@@ -77,4 +77,25 @@ class NotificationLogRepositoryTest {
         assertEquals(1, logs.size)
         assertTrue(logs[0].status.isPending)
     }
+
+    @Test
+    fun removeLogDeletesOnlyMatchingId() {
+        repository.addLog(NotificationLogEntry(payload("1"), ForwardingStatus(isSuccess = true)))
+        repository.addLog(NotificationLogEntry(payload("2"), ForwardingStatus(isSuccess = true)))
+
+        repository.removeLog("1")
+
+        val logs = repository.logs.value
+        assertEquals(1, logs.size)
+        assertEquals("2", logs[0].payload.id)
+    }
+
+    @Test
+    fun removeLogWithUnknownIdIsNoOp() {
+        repository.addLog(NotificationLogEntry(payload("1"), ForwardingStatus(isSuccess = true)))
+
+        repository.removeLog("missing")
+
+        assertEquals(1, repository.logs.value.size)
+    }
 }

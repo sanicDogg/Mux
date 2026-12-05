@@ -167,6 +167,10 @@ class FastNotificationViewModel(
             is FastNotificationAction.FilterStatus -> _statusFilter.value = action.status
             is FastNotificationAction.SelectEntry -> _selectedId.value = action.id
             is FastNotificationAction.ResendNotification -> resendNotification(action.id)
+            is FastNotificationAction.DeleteEntry -> {
+                notificationLogRepository.removeLog(action.id)
+                if (_selectedId.value == action.id) _selectedId.value = null
+            }
             FastNotificationAction.ClearLogs -> {
                 notificationLogRepository.clearLogs()
                 _selectedId.value = null
