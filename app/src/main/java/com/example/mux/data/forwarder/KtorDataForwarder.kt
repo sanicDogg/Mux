@@ -13,6 +13,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -60,9 +61,7 @@ class KtorDataForwarder(
         withContext(Dispatchers.IO) {
             val url = endpointUrl.trim()
             if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-                return@withContext Result.failure(
-                    IllegalArgumentException("Invalid target URL: '$endpointUrl'. Must start with http:// or https://")
-                )
+                return@withContext Result.failure(ForwardingException.InvalidEndpoint(endpointUrl))
             }
 
             try {
@@ -78,20 +77,26 @@ class KtorDataForwarder(
                 if (response.status.isSuccess()) {
                     Result.success(Unit)
                 } else {
+                    // Typed so the UI can show `HTTP 502 · Bad Gateway` without parsing text.
                     Result.failure(
-                        IllegalStateException("Server returned HTTP failure status code ${response.status.value}: ${response.status.description}")
+                        ForwardingException.HttpFailure(
+                            statusCode = response.status.value,
+                            reasonPhrase = response.status.description
+                        )
                     )
                 }
             } catch (e: io.ktor.client.plugins.HttpRequestTimeoutException) {
-                Result.failure(Exception("HTTP request timed out connecting to $url", e))
+                Result.failure(ForwardingException.Timeout(e))
             } catch (e: java.net.SocketTimeoutException) {
-                Result.failure(Exception("Socket timed out connecting to $url", e))
+                Result.failure(ForwardingException.Timeout(e))
             } catch (e: java.net.ConnectException) {
-                Result.failure(Exception("Connection failed connecting to $url: ${e.message}", e))
+                Result.failure(ForwardingException.ConnectionRefused(e))
             } catch (e: IOException) {
-                Result.failure(Exception("Network I/O error forwarding payload to $url: ${e.message}", e))
+                Result.failure(ForwardingException.Network(e))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
-                Result.failure(Exception("Failed to forward payload to $url: ${e.message}", e))
+                Result.failure(ForwardingException.Unexpected(e))
             }
         }
 

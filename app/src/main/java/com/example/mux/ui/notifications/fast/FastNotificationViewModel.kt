@@ -6,7 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mux.MuxApplication
 import com.example.mux.data.forwarder.DataForwarder
-import com.example.mux.data.model.ForwardingStatus
+import com.example.mux.data.forwarder.toForwardingStatus
 import com.example.mux.data.model.NotificationPayload
 import com.example.mux.data.repository.NotificationLogEntry
 import com.example.mux.data.repository.NotificationLogRepository
@@ -253,13 +253,11 @@ class FastNotificationViewModel(
                 val targetUrl = settingsRepository.getServerUrl()
                 val result = dataForwarder.forwardDataToEndpoint(jsonPayload, targetUrl)
 
-                val newStatus = if (result.isSuccess) {
-                    _statusMessage.value = "Payload forwarded successfully to $targetUrl"
-                    ForwardingStatus(isSuccess = true)
+                val newStatus = result.toForwardingStatus()
+                _statusMessage.value = if (result.isSuccess) {
+                    "Payload forwarded successfully to $targetUrl"
                 } else {
-                    val errorMsg = result.exceptionOrNull()?.message ?: "Unknown error"
-                    _statusMessage.value = "Resend failed: $errorMsg"
-                    ForwardingStatus(isSuccess = false, errorMessage = errorMsg)
+                    "Resend failed: ${newStatus.errorMessage}"
                 }
 
                 val newEntry = NotificationLogEntry(

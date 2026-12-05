@@ -64,17 +64,9 @@ class InMemoryNotificationLogRepository : NotificationLogRepository {
     }
 
     override fun updateStatus(id: String, status: ForwardingStatus) {
-        var changed = false
         val updated = logList.map { entry ->
-            if (entry.payload.id == id) {
-                changed = true
-                entry.copy(status = status)
-            } else {
-                entry
-            }
-        }
-        if (!changed) return
-
+            if (entry.payload.id == id) entry.copy(status = status) else entry
+        }.toTypedArray()
         logList.clear()
         logList.addAll(updated)
         publish()

@@ -95,14 +95,20 @@ private fun loadAppInfo(context: Context, packageName: String): AppInfo? = try {
         @Suppress("DEPRECATION")
         pm.getApplicationInfo(packageName, 0)
     }
-    AppInfo(
-        label = pm.getApplicationLabel(applicationInfo).toString(),
-        icon = pm.getApplicationIcon(applicationInfo)
+
+    val label = runCatching { pm.getApplicationLabel(applicationInfo).toString() }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() && it != packageName }
+    val icon = runCatching {
+        pm.getApplicationIcon(applicationInfo)
             .toBitmap(width = ICON_PIXEL_SIZE, height = ICON_PIXEL_SIZE)
             .asImageBitmap()
-    )
+    }.getOrNull()
+
+    if (label == null && icon == null) null else AppInfo(label = label, icon = icon)
 } catch (_: Exception) {
-    // Uninstalled package or a broken drawable: the caller falls back to the initial tile.
+    // Uninstalled package, or still hidden by package visibility on Android 11+:
+    // the caller falls back to the initial tile / payload appName.
     null
 }
 

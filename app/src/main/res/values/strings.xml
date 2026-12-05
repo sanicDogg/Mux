@@ -46,8 +46,11 @@
     <!-- Notifications list: row hierarchy, status badges and error detail -->
     <string name="badge_delivered">Delivered</string>
     <string name="badge_sending">Sending</string>
-    <string name="badge_failed_with_code">Failed · HTTP %1$d</string>
+    <!-- Badge text is deliberately short: a null reason keeps it to just the code. -->
+    <string name="badge_http_code">HTTP %1$d</string>
+    <string name="badge_http_code_with_reason">HTTP %1$d · %2$s</string>
     <string name="badge_failed">Failed</string>
+    <string name="badge_failed_with_reason">Failed · %1$s</string>
     <string name="error_badge_summary">%1$s — tap for details</string>
     <string name="acc_failed_row_state">Forwarding failed</string>
     <string name="unknown_app_fallback">Unknown app</string>

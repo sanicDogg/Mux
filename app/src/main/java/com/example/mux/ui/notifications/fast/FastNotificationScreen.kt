@@ -384,7 +384,7 @@ private fun FastNotificationRow(
 
 /**
  * Compact, high-contrast badge that surfaces *why* a forward failed without a tap.
- * The reason is truncated to one line here; the inspector still holds the full log.
+ * The full message and HTTP code stay available in the inspector.
  */
 @Composable
 private fun StatusBadge(status: ForwardingStatus, modifier: Modifier = Modifier) {
@@ -393,13 +393,8 @@ private fun StatusBadge(status: ForwardingStatus, modifier: Modifier = Modifier)
     val content = if (status.isPending) muxColors.onWarningContainer else MaterialTheme.colorScheme.onErrorContainer
     val icon = if (status.isPending) Icons.Rounded.Schedule else Icons.Rounded.Error
 
-    val reason = status.errorMessage?.trim()?.takeIf { it.isNotEmpty() }
-    val label = when {
-        status.isPending -> stringResource(R.string.badge_sending)
-        status.statusCode != null -> stringResource(R.string.badge_failed_with_code, status.statusCode)
-        else -> stringResource(R.string.badge_failed)
-    }
-    val badgeText = if (!status.isPending && reason != null) "$label · $reason" else label
+    val failedFallback = stringResource(R.string.badge_failed)
+    val badgeText = if (status.isPending) stringResource(R.string.badge_sending) else failedBadgeText(status, failedFallback)
 
     Surface(
         modifier = modifier,
@@ -580,7 +575,8 @@ private fun FastNotificationListPanePreview() {
                 previewEntry(),
                 previewEntry("sample_456", ForwardingStatus.pending()),
                 previewEntry("sample_789", ForwardingStatus(isSuccess = false, statusCode = 502, errorMessage = "Bad Gateway")),
-                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused"))
+                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused")),
+                previewEntry("sample_404", ForwardingStatus(isSuccess = false, statusCode = 404)),
             ),
             header = FastListenerHeader(true, true, "http://192.168.1.100:8080/api/pushes"),
             searchQuery = "", statusFilter = NotificationStatusFilter.ALL, selectedId = "sample_123", onAction = {}
@@ -605,7 +601,8 @@ private fun FastNotificationListDarkPreview() {
                 previewEntry(),
                 previewEntry("sample_456", ForwardingStatus.pending()),
                 previewEntry("sample_789", ForwardingStatus(isSuccess = false, statusCode = 502, errorMessage = "Bad Gateway")),
-                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused"))
+                previewEntry("sample_999", ForwardingStatus(isSuccess = false, errorMessage = "Connection refused")),
+                previewEntry("sample_404", ForwardingStatus(isSuccess = false, statusCode = 404)),
             ),
             header = FastListenerHeader(true, true, "http://192.168.1.100:8080/api/pushes"),
             searchQuery = "", statusFilter = NotificationStatusFilter.ALL, selectedId = "sample_123", onAction = {}
