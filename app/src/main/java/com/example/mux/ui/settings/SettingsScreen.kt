@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
@@ -68,7 +69,8 @@ import com.example.mux.ui.theme.spacing
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -99,7 +101,8 @@ fun SettingsScreen(
         onRemovePackageRule = { viewModel.removePackageRule(it) },
         onToggleSmsForwarding = { viewModel.toggleSmsForwarding(it) },
         onToggleCallLogForwarding = { viewModel.toggleCallLogForwarding(it) },
-        modifier = modifier
+        modifier = modifier,
+        bottomInset = bottomInset
     )
 }
 
@@ -119,7 +122,8 @@ fun SettingsContent(
     onToggleSmsForwarding: (Boolean) -> Unit,
     onToggleCallLogForwarding: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    showPackageFiltering: Boolean = false
+    showPackageFiltering: Boolean = false,
+    bottomInset: Dp = 0.dp,
 ) {
     // Drafts reset only when their committed value changes. Unrelated settings and
     // status emissions must not erase text the user is still editing.
@@ -134,7 +138,8 @@ fun SettingsContent(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.screenMargin),
+            .padding(spacing.screenMargin)
+            .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
         if (!state.isNotificationListenerGranted) {

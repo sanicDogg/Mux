@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
@@ -42,7 +43,8 @@ import com.example.mux.ui.theme.spacing
 fun DeviceStateScreen(
     viewModel: DeviceStateViewModel,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val nonePlaceholder = stringResource(R.string.none_placeholder)
@@ -62,7 +64,8 @@ fun DeviceStateScreen(
     DeviceStateContent(
         state = state,
         onResend = { viewModel.resend() },
-        modifier = modifier
+        modifier = modifier,
+        bottomInset = bottomInset,
     )
 }
 
@@ -70,14 +73,16 @@ fun DeviceStateScreen(
 fun DeviceStateContent(
     state: DeviceStateUiState,
     onResend: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp
 ) {
     val spacing = MaterialTheme.spacing
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.screenMargin),
+            .padding(spacing.screenMargin)
+            .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
         ListenerStatusHeader(

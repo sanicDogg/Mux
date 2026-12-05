@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
@@ -98,7 +100,8 @@ fun FastNotificationScreen(
     viewModel: FastNotificationViewModel,
     isNotificationListenerGranted: Boolean,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     val logList by viewModel.logList.collectAsStateWithLifecycle()
     val header by viewModel.header.collectAsStateWithLifecycle()
@@ -144,7 +147,8 @@ fun FastNotificationScreen(
                             scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, action.id) }
                         }
                         viewModel.onAction(action)
-                    }
+                    },
+                    bottomInset = bottomInset,
                 )
             },
             detailPane = {
@@ -170,7 +174,8 @@ private fun FastNotificationListPane(
     statusFilter: NotificationStatusFilter,
     selectedId: String?,
     onAction: (FastNotificationAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp
 ) {
     val spacing = MaterialTheme.spacing
     val allLabel = stringResource(R.string.filter_all)
@@ -226,12 +231,13 @@ private fun FastNotificationListPane(
             EmptyNotifications(
                 hasFilters = searchQuery.isNotBlank() || statusFilter != NotificationStatusFilter.ALL,
                 onFetchActive = { onAction(FastNotificationAction.FetchActiveNotifications) },
-                modifier = Modifier.fillMaxWidth().weight(1f)
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomInset)
             )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.compactPadding)
+                verticalArrangement = Arrangement.spacedBy(spacing.compactPadding),
+                contentPadding = PaddingValues(bottom = bottomInset)
             ) {
                 items(logList, key = { it.payload.id }, contentType = { entryContentType(it) }) { entry ->
                     FastNotificationRow(

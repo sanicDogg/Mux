@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -227,6 +228,11 @@ private fun AppScaffold(
             programmaticTargetPage = null
         }
     }
+
+    val spacing = MaterialTheme.spacing
+    val floatingBarClearance = FloatingBarTabSize + spacing.microGap * 2 + FloatingBarBottomMargin
+    val floatingBarSurfaceInset = spacing.microGap + FloatingBarBottomMargin
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -295,94 +301,108 @@ private fun AppScaffold(
                 )
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = isCompact && !isDetailActive,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = FloatingBarBottomMargin),
-                    contentAlignment = Alignment.Center
-                ) {
-                    FloatingNavigationBar(
-                        destinations = destinations,
-                        selectedDestination = destinations[activeTabIndex],
-                        onTabSelected = { tab ->
-                            programmaticTargetPage = destinations.indexOf(tab)
-                            onNavigate(tab)
-                        }
-                    )
-                }
-            }
-        }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = floatingBarSurfaceInset)
+            )
+        },
     ) { innerPadding ->
-        val contentModifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .consumeWindowInsets(innerPadding)
-            .imePadding()
-        if (isCompact) {
-            Box(contentModifier) {
-                HorizontalPager(
-                    state = pagerState,
-                    userScrollEnabled = !isDetailActive,
-                    beyondViewportPageCount = destinations.size,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    MuxScreenContent(
-                        destination = destinations[page],
-                        isNotificationListenerGranted = isNotificationListenerGranted,
-                        snackbarHostState = snackbarHostState,
-                        dashboardViewModel = dashboardViewModel,
-                        fastNotificationViewModel = fastNotificationViewModel,
-                        deviceStateViewModel = deviceStateViewModel,
-                        settingsViewModel = settingsViewModel,
-                        onNavigate = onNavigate
-                    )
-                }
-                AnimatedVisibility(
-                    visible = isTerminalInspectorOpen,
-                    enter = fadeIn() + slideInHorizontally { it / 4 },
-                    exit = fadeOut() + slideOutHorizontally { it / 4 }
-                ) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val contentModifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+            if (isCompact) {
+                Box(contentModifier) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = !isDetailActive,
+                        beyondViewportPageCount = destinations.size,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
                         MuxScreenContent(
-                            destination = MuxDestination.TERMINAL_INSPECTOR,
+                            destination = destinations[page],
                             isNotificationListenerGranted = isNotificationListenerGranted,
                             snackbarHostState = snackbarHostState,
                             dashboardViewModel = dashboardViewModel,
                             fastNotificationViewModel = fastNotificationViewModel,
                             deviceStateViewModel = deviceStateViewModel,
                             settingsViewModel = settingsViewModel,
-                            onNavigate = onNavigate
+                            onNavigate = onNavigate,
+                            bottomInset = floatingBarClearance
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = isTerminalInspectorOpen,
+                        enter = fadeIn() + slideInHorizontally { it / 4 },
+                        exit = fadeOut() + slideOutHorizontally { it / 4 }
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            MuxScreenContent(
+                                destination = MuxDestination.TERMINAL_INSPECTOR,
+                                isNotificationListenerGranted = isNotificationListenerGranted,
+                                snackbarHostState = snackbarHostState,
+                                dashboardViewModel = dashboardViewModel,
+                                fastNotificationViewModel = fastNotificationViewModel,
+                                deviceStateViewModel = deviceStateViewModel,
+                                settingsViewModel = settingsViewModel,
+                                onNavigate = onNavigate,
+                                bottomInset = 0.dp
+                            )
+                        }
+                    }
+                }
+            } else {
+                Crossfade(
+                    targetState = destination,
+                    modifier = contentModifier,
+                    label = "Screen Transition"
+                ) { dest ->
+                    MuxScreenContent(
+                        destination = dest,
+                        isNotificationListenerGranted = isNotificationListenerGranted,
+                        snackbarHostState = snackbarHostState,
+                        dashboardViewModel = dashboardViewModel,
+                        fastNotificationViewModel = fastNotificationViewModel,
+                        deviceStateViewModel = deviceStateViewModel,
+                        settingsViewModel = settingsViewModel,
+                        onNavigate = onNavigate,
+
+                        bottomInset = 0.dp
+                    )
+                }
+            }
+            if (isCompact) {
+                AnimatedVisibility(
+                    visible = !isDetailActive,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = FloatingBarBottomMargin),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FloatingNavigationBar(
+                            destinations = destinations,
+                            selectedDestination = destinations[activeTabIndex],
+                            onTabSelected = { tab ->
+                                programmaticTargetPage = destinations.indexOf(tab)
+                                onNavigate(tab)
+                            }
                         )
                     }
                 }
-            }
-        } else {
-            Crossfade(
-                targetState = destination,
-                modifier = contentModifier,
-                label = "Screen Transition"
-            ) { dest ->
-                MuxScreenContent(
-                    destination = dest,
-                    isNotificationListenerGranted = isNotificationListenerGranted,
-                    snackbarHostState = snackbarHostState,
-                    dashboardViewModel = dashboardViewModel,
-                    fastNotificationViewModel = fastNotificationViewModel,
-                    deviceStateViewModel = deviceStateViewModel,
-                    settingsViewModel = settingsViewModel,
-                    onNavigate = onNavigate
-                )
             }
         }
     }
@@ -396,30 +416,41 @@ private fun MuxScreenContent(
     fastNotificationViewModel: FastNotificationViewModel,
     deviceStateViewModel: DeviceStateViewModel,
     settingsViewModel: SettingsViewModel,
-    onNavigate: (MuxDestination) -> Unit
+    onNavigate: (MuxDestination) -> Unit,
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp
 ) {
     when (destination) {
         MuxDestination.DASHBOARD -> DashboardScreen(
             viewModel = dashboardViewModel,
             onOpenTerminalInspector = { onNavigate(MuxDestination.TERMINAL_INSPECTOR) },
-            snackbarHostState = snackbarHostState
+            snackbarHostState = snackbarHostState,
+            modifier = modifier,
+            bottomInset = bottomInset
         )
         MuxDestination.TERMINAL_INSPECTOR -> TerminalInspectorScreen(
             viewModel = dashboardViewModel,
-            snackbarHostState = snackbarHostState
+            snackbarHostState = snackbarHostState,
+            modifier = modifier
         )
         MuxDestination.NOTIFICATIONS_FAST -> FastNotificationScreen(
             viewModel = fastNotificationViewModel,
             isNotificationListenerGranted = isNotificationListenerGranted,
-            snackbarHostState = snackbarHostState
+            snackbarHostState = snackbarHostState,
+            modifier = modifier,
+            bottomInset = bottomInset
         )
         MuxDestination.DEVICE_STATE -> DeviceStateScreen(
             viewModel = deviceStateViewModel,
-            snackbarHostState = snackbarHostState
+            snackbarHostState = snackbarHostState,
+            modifier = modifier,
+            bottomInset = bottomInset
         )
         MuxDestination.SETTINGS -> SettingsScreen(
             viewModel = settingsViewModel,
-            snackbarHostState = snackbarHostState
+            snackbarHostState = snackbarHostState,
+            modifier = modifier,
+            bottomInset = bottomInset
         )
     }
 }

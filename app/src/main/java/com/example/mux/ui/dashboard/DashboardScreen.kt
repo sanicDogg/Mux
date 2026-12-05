@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
 import com.example.mux.process.model.LogSource
@@ -36,7 +38,8 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     onOpenTerminalInspector: () -> Unit,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    bottomInset: Dp = 0.dp
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val logs by viewModel.filteredLogs.collectAsStateWithLifecycle()
@@ -73,7 +76,8 @@ fun DashboardScreen(
             Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
         },
         onOpenTerminalInspector = onOpenTerminalInspector,
-        modifier = modifier
+        modifier = modifier,
+        bottomInset = bottomInset
     )
 }
 
@@ -95,7 +99,8 @@ fun DashboardContent(
     onClearLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     onOpenTerminalInspector: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp
 ) {
     val spacing = MaterialTheme.spacing
     // The dashboard is constrained to the available screen height: status cards
@@ -157,9 +162,13 @@ fun DashboardContent(
             onClearLogs = onClearLogs,
             onCopyLogs = onCopyLogs,
             onOpenInspector = onOpenTerminalInspector,
+            // Bottom clearance for the floating bar is taken from the card, which is the
+            // bottom-most element here. The card ends above the bar instead of being
+            // drawn underneath it, and the root layout is never clipped.
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .padding(bottom = bottomInset)
         )
     }
 }
