@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -138,14 +139,31 @@ private fun AppScaffold(
     modifier: Modifier = Modifier
 ) {
     val isDetail = !destination.isPrimary
+    val notificationSelection by fastNotificationViewModel.selectedId.collectAsStateWithLifecycle()
+    val isInspectorOpen = destination == MuxDestination.NOTIFICATIONS_FAST && (notificationSelection != null)
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(destination.titleRes), style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        text = stringResource(
+                            if (isInspectorOpen) R.string.inspector_title else destination.titleRes
+                        ),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     when {
+                        isInspectorOpen -> IconButton(
+                            onClick = { fastNotificationViewModel.onAction(FastNotificationAction.SelectEntry(null)) }
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
+                        }
                         isDetail -> IconButton(onClick = { onNavigate(MuxDestination.DASHBOARD) }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
                         }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -74,6 +75,13 @@ class FastNotificationViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _statusFilter = MutableStateFlow(NotificationStatusFilter.ALL)
     private val _selectedId = MutableStateFlow<String?>(null)
+
+    /**
+     * Currently selected notification ID, exposed standalone so the app shell can put the
+     * single [androidx.compose.material3.TopAppBar] into "inspector" mode (title + back)
+     * without collecting the whole [FastNotificationUiState].
+     */
+    val selectedId: StateFlow<String?> = _selectedId.asStateFlow()
     private val _isResending = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
 

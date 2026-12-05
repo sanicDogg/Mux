@@ -2,8 +2,8 @@ package com.example.mux.ui.main
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
@@ -35,7 +35,7 @@ enum class MuxDestination(
         Icons.Rounded.Notifications,
         headerActions = listOf(MuxHeaderAction.CLEAR_NOTIFICATION_LOGS)
     ),
-    DEVICE_STATE(R.string.title_device_state, Icons.Rounded.Devices),
+    DEVICE_STATE(R.string.title_device_state, Icons.Outlined.Smartphone),
     SETTINGS(R.string.title_settings, Icons.Rounded.Settings),
 
     /** Detail destination reached from the Dashboard console; never a nav item. */

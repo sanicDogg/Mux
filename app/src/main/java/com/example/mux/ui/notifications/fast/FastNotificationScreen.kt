@@ -1,11 +1,13 @@
 package com.example.mux.ui.notifications.fast
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,13 +21,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,12 +105,24 @@ fun FastNotificationScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
+    val jsonCopiedMessage = stringResource(R.string.json_payload_copied)
+    val selectedEntry = state.selectedEntry
 
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
             snackbarHostState?.showSnackbar(msg)
             viewModel.onAction(FastNotificationAction.ClearStatusMessage)
         }
+    }
+
+    LaunchedEffect(selectedEntry?.payload?.id) {
+        if ((selectedEntry == null) && navigator.canNavigateBack()) {
+            navigator.navigateBack()
+        }
+    }
+
+    BackHandler(enabled = selectedEntry != null) {
+        viewModel.onAction(FastNotificationAction.SelectEntry(null))
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -123,7 +138,7 @@ fun FastNotificationScreen(
                     header = header,
                     searchQuery = state.searchQuery,
                     statusFilter = state.statusFilter,
-                    selectedId = state.selectedEntry?.payload?.id,
+                    selectedId = selectedEntry?.payload?.id,
                     onAction = { action ->
                         if (action is FastNotificationAction.SelectEntry && action.id != null) {
                             scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, action.id) }
@@ -134,15 +149,12 @@ fun FastNotificationScreen(
             },
             detailPane = {
                 FastNotificationInspectorPane(
-                    entry = state.selectedEntry,
+                    entry = selectedEntry,
                     selectedJson = state.selectedJson,
                     isResending = state.isResending,
                     onAction = { viewModel.onAction(it) },
-                    onBackClick = {
-                        scope.launch {
-                            if (navigator.canNavigateBack()) navigator.navigateBack()
-                            else viewModel.onAction(FastNotificationAction.SelectEntry(null))
-                        }
+                    onJsonCopied = {
+                        scope.launch { snackbarHostState?.showSnackbar(jsonCopiedMessage) }
                     }
                 )
             }
@@ -437,11 +449,11 @@ private fun FastNotificationInspectorPane(
     selectedJson: String?,
     isResending: Boolean,
     onAction: (FastNotificationAction) -> Unit,
-    onBackClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onJsonCopied: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         if (entry == null) {
             Box(Modifier.fillMaxSize().padding(spacing.contentPadding), contentAlignment = Alignment.Center) {
                 Text(
@@ -451,70 +463,160 @@ private fun FastNotificationInspectorPane(
                 )
             }
         } else {
-            val payload = entry.payload
-            // No IME padding here: MainScreen owns the sole application/consumption.
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(spacing.screenMargin),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(spacing.screenMargin),
                 verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.acc_back))
-                    }
-                    Spacer(Modifier.width(spacing.iconGap))
-                    Text(stringResource(R.string.inspector_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                }
-                InspectorSection {
-                    // The package name lives here — the list now leads with the app name.
-                    Text(payload.appName ?: payload.packageName, style = MaterialTheme.typography.titleLarge)
-                    InspectorText(stringResource(R.string.package_format, payload.packageName), monospace = true)
-                    InspectorText(stringResource(R.string.id_format, payload.id), monospace = true)
-                    InspectorText(stringResource(R.string.posted_at_format, payload.timestampIso))
-                    payload.channelId?.let { InspectorText(stringResource(R.string.channel_id_format, it)) }
-                }
-                InspectorSection {
-                    val none = stringResource(R.string.none_placeholder)
-                    Text(stringResource(R.string.message_details), style = MaterialTheme.typography.titleSmall)
-                    InspectorText(stringResource(R.string.title_format, payload.title ?: none))
-                    InspectorText(stringResource(R.string.text_format, payload.text ?: none))
-                    if (!payload.subText.isNullOrBlank()) InspectorText(stringResource(R.string.subtext_format, payload.subText))
-                    if (!payload.bigText.isNullOrBlank()) InspectorText(stringResource(R.string.bigtext_format, payload.bigText))
-                }
+                AndroidSystemCard(payload = entry.payload)
+                MessageDetailsCard(payload = entry.payload)
                 ForwardingStatusCard(entry.status)
-                val resendLabel = stringResource(if (isResending) R.string.device_state_sending else R.string.resend_payload)
-                Button(
-                    onClick = { onAction(FastNotificationAction.ResendNotification(payload.id)) },
-                    enabled = !isResending,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = resendLabel }
-                ) {
-                    if (isResending) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    } else Icon(Icons.Rounded.Refresh, contentDescription = null)
-                    Spacer(Modifier.width(spacing.iconGap))
-                    Text(resendLabel)
-                }
-                RawJsonPayload(json = selectedJson ?: payload.toString())
+                ResendButton(
+                    isResending = isResending,
+                    onClick = { onAction(FastNotificationAction.ResendNotification(entry.payload.id)) }
+                )
+                RawJsonPayload(
+                    json = selectedJson ?: entry.payload.toString(),
+                    onCopied = onJsonCopied
+                )
             }
         }
     }
 }
 
+/**
+ * "Android System" summary: who posted the notification and its technical identity.
+ * The app identity is the card title; every field below stacks a muted label over a
+ * high-contrast, monospace value so technical strings stay scannable.
+ */
 @Composable
-private fun InspectorSection(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.medium).padding(MaterialTheme.spacing.contentPadding),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.compactPadding)
-    ) { content() }
+private fun AndroidSystemCard(payload: NotificationPayload, modifier: Modifier = Modifier) {
+    val appInfo = rememberAppInfo(payload.packageName)
+    val appLabel = appInfo?.label
+        ?: payload.appName?.takeIf { it.isNotBlank() && it != payload.packageName }
+        ?: payload.packageName
+
+    InspectorCard(title = stringResource(R.string.section_android_system), modifier = modifier) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.iconGap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppIcon(icon = appInfo?.icon, fallbackLabel = appLabel, size = 28.dp)
+            Text(
+                text = appLabel,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        InspectorField(label = stringResource(R.string.label_package), value = payload.packageName, monospace = true)
+        InspectorField(label = stringResource(R.string.label_id), value = payload.id, monospace = true)
+        payload.channelId?.takeIf { it.isNotBlank() }?.let {
+            InspectorField(label = stringResource(R.string.label_channel_id), value = it, monospace = true)
+        }
+        InspectorField(label = stringResource(R.string.label_posted_at), value = payload.timestampIso, monospace = true)
+    }
 }
 
+/** "Message Details" summary: the user-facing content of the notification. */
 @Composable
-private fun InspectorText(text: String, monospace: Boolean = false) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+private fun MessageDetailsCard(payload: NotificationPayload, modifier: Modifier = Modifier) {
+    val none = stringResource(R.string.none_placeholder)
+    InspectorCard(title = stringResource(R.string.message_details), modifier = modifier) {
+        InspectorField(label = stringResource(R.string.label_title), value = payload.title ?: none)
+        InspectorField(label = stringResource(R.string.label_text), value = payload.text ?: none)
+        payload.subText?.takeIf { it.isNotBlank() }?.let {
+            InspectorField(label = stringResource(R.string.label_subtext), value = it)
+        }
+        payload.bigText?.takeIf { it.isNotBlank() }?.let {
+            InspectorField(label = stringResource(R.string.label_bigtext), value = it)
+        }
+    }
+}
+
+/** Elevated dark-gray summary card with an optional section title. */
+@Composable
+private fun InspectorCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(MaterialTheme.spacing.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.compactPadding)
+        ) {
+            title?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            content()
+        }
+    }
+}
+
+/**
+ * A single label/value pair. The label is deliberately muted
+ * ([androidx.compose.material3.ColorScheme.onSurfaceVariant]) and the value carries
+ * high contrast ([androidx.compose.material3.ColorScheme.onSurface]), which creates the
+ * hierarchy a dense payload readout needs.
+ */
+@Composable
+private fun InspectorField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    monospace: Boolean = false,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.microGap)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** Primary CTA: re-sends this payload to the configured endpoint. */
+@Composable
+private fun ResendButton(isResending: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val label = stringResource(if (isResending) R.string.device_state_sending else R.string.resend_payload)
+    Button(
+        onClick = onClick,
+        enabled = !isResending,
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = label }
+    ) {
+        if (isResending) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Icon(Icons.Rounded.Refresh, contentDescription = null)
+        }
+        Spacer(Modifier.width(MaterialTheme.spacing.iconGap))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 @Composable
@@ -556,12 +658,66 @@ private fun previewEntry(id: String = "sample_123", status: ForwardingStatus = F
     ), status = status
 )
 
+/** Pretty-printed payload so the JSON card previews its real syntax-highlighted state. */
+private val previewJson = """
+{
+  "id": "sample_123",
+  "packageName": "com.whatsapp",
+  "appName": "WhatsApp",
+  "title": "John Doe",
+  "text": "Hey, are you coming to the meeting?",
+  "postTime": 1756288800000,
+  "timestampIso": "2026-08-27T10:00:00Z",
+  "channelId": "messages",
+  "type": "NOTIFICATION",
+  "isOngoing": false,
+  "deviceState": null
+}
+""".trimIndent()
+
 @Preview(name = "Inspector compact large font", showBackground = true, widthDp = 360, heightDp = 900, fontScale = 1.5f)
 @Preview(name = "Inspector expanded", showBackground = true, widthDp = 900, heightDp = 700)
 @Composable
 private fun FastNotificationInspectorPanePreview() {
     MuxTheme(dynamicColor = false) {
-        FastNotificationInspectorPane(previewEntry(), null, false, {}, {})
+        FastNotificationInspectorPane(
+            entry = previewEntry(),
+            selectedJson = previewJson,
+            isResending = false,
+            onAction = {},
+            onJsonCopied = {}
+        )
+    }
+}
+
+@Preview(name = "Inspector failed dark", showBackground = true, widthDp = 400, heightDp = 1000, backgroundColor = 0xFF101415)
+@Composable
+private fun FastNotificationInspectorFailedDarkPreview() {
+    MuxTheme(darkTheme = true, dynamicColor = false) {
+        FastNotificationInspectorPane(
+            entry = previewEntry(
+                "sample_789",
+                ForwardingStatus(isSuccess = false, statusCode = 502, errorMessage = "Bad Gateway")
+            ),
+            selectedJson = previewJson,
+            isResending = false,
+            onAction = {},
+            onJsonCopied = {}
+        )
+    }
+}
+
+@Preview(name = "Inspector empty", showBackground = true, widthDp = 360, heightDp = 600)
+@Composable
+private fun FastNotificationInspectorEmptyPreview() {
+    MuxTheme(dynamicColor = false) {
+        FastNotificationInspectorPane(
+            entry = null,
+            selectedJson = null,
+            isResending = false,
+            onAction = {},
+            onJsonCopied = {}
+        )
     }
 }
 
