@@ -32,7 +32,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -68,7 +67,6 @@ import com.example.mux.ui.theme.spacing
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onOpenDeviceState: () -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null
 ) {
@@ -101,7 +99,6 @@ fun SettingsScreen(
         onRemovePackageRule = { viewModel.removePackageRule(it) },
         onToggleSmsForwarding = { viewModel.toggleSmsForwarding(it) },
         onToggleCallLogForwarding = { viewModel.toggleCallLogForwarding(it) },
-        onOpenDeviceState = onOpenDeviceState,
         modifier = modifier
     )
 }
@@ -121,7 +118,6 @@ fun SettingsContent(
     onRemovePackageRule: (String) -> Unit,
     onToggleSmsForwarding: (Boolean) -> Unit,
     onToggleCallLogForwarding: (Boolean) -> Unit,
-    onOpenDeviceState: () -> Unit,
     modifier: Modifier = Modifier,
     showPackageFiltering: Boolean = false
 ) {
@@ -193,11 +189,8 @@ fun SettingsContent(
         SettingsSection(
             title = stringResource(R.string.device_state_channel_title),
             icon = Icons.Rounded.Settings,
-            trailing = {
-                OutlinedButton(onClick = onOpenDeviceState) {
-                    Text(stringResource(R.string.device_state_open_screen))
-                }
-            }
+            headerToggleChecked = state.isDeviceStateForwardingEnabled,
+            onHeaderToggleChange = onToggleDeviceStateForwarding
         ) {
             OutlinedTextField(
                 value = deviceStateUrlInput,
@@ -206,11 +199,6 @@ fun SettingsContent(
                 placeholder = { Text(stringResource(R.string.device_state_endpoint_placeholder)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
-            )
-            SettingToggleRow(
-                title = stringResource(R.string.device_state_forward_toggle),
-                checked = state.isDeviceStateForwardingEnabled,
-                onCheckedChange = onToggleDeviceStateForwarding
             )
             SettingToggleRow(
                 title = stringResource(R.string.device_state_clipboard_toggle),
@@ -330,7 +318,6 @@ private fun SettingsSection(
     title: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null,
     headerToggleChecked: Boolean? = null,
     onHeaderToggleChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -348,41 +335,36 @@ private fun SettingsSection(
             verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
             val isToggle = headerToggleChecked != null && onHeaderToggleChange != null
-            Column(verticalArrangement = Arrangement.spacedBy(spacing.compactPadding)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .then(
-                            if (isToggle) Modifier.toggleable(
-                                value = headerToggleChecked,
-                                role = Role.Switch,
-                                onValueChange = onHeaderToggleChange
-                            ).semantics {
-                                contentDescription = title
-                                stateDescription = if (headerToggleChecked) enabledState else disabledState
-                            } else Modifier
-                        ),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .then(
+                        if (isToggle) Modifier.toggleable(
+                            value = headerToggleChecked,
+                            role = Role.Switch,
+                            onValueChange = onHeaderToggleChange
+                        ).semantics {
+                            contentDescription = title
+                            stateDescription = if (headerToggleChecked) enabledState else disabledState
+                        } else Modifier
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (headerToggleChecked != null) {
+                    Switch(
+                        checked = headerToggleChecked,
+                        onCheckedChange = null,
+                        modifier = Modifier.clearAndSetSemantics {}
                     )
-                    if (headerToggleChecked != null) {
-                        Switch(
-                            checked = headerToggleChecked,
-                            onCheckedChange = null,
-                            modifier = Modifier.clearAndSetSemantics {}
-                        )
-                    }
                 }
-                // A distinct navigation action stays below the title at large font
-                // sizes instead of squeezing it into single-character lines.
-                trailing?.invoke()
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             content()
@@ -452,7 +434,7 @@ private fun SettingsPreviewContent(showPackageFiltering: Boolean = false) {
         onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
         onToggleDeviceStateForwarding = {}, onToggleClipboardCapture = {},
         onSetPackageRuleMode = {}, onAddPackageRule = {}, onRemovePackageRule = {},
-        onToggleSmsForwarding = {}, onToggleCallLogForwarding = {}, onOpenDeviceState = {},
+        onToggleSmsForwarding = {}, onToggleCallLogForwarding = {},
         showPackageFiltering = showPackageFiltering
     )
 }

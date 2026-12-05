@@ -201,7 +201,6 @@ private fun MuxScreenContent(
         MuxDestination.DEVICE_STATE -> DeviceStateScreen(viewModel(factory = DeviceStateViewModel.Factory()), snackbarHostState = snackbarHostState)
         MuxDestination.SETTINGS -> SettingsScreen(
             viewModel = viewModel(factory = SettingsViewModel.Factory()),
-            onOpenDeviceState = { onNavigate(MuxDestination.DEVICE_STATE) },
             snackbarHostState = snackbarHostState
         )
     }
