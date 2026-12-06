@@ -43,6 +43,8 @@ class DashboardViewModelTest {
     private lateinit var viewModel: DashboardViewModel
     private lateinit var serverHost: RecordingServerHost
 
+    private var isLocalNetworkGranted: Boolean = true
+
     /** Records host/stop calls without touching Android services. */
     private class RecordingServerHost : ServerHost {
         override val restartRequired = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -90,6 +92,7 @@ class DashboardViewModelTest {
             tunaProcessController = tunaProcessController,
             processLogRepository = processLogRepository,
             serverHost = serverHost,
+            isLocalNetworkGranted = { isLocalNetworkGranted },
         )
     }
 
@@ -124,6 +127,50 @@ class DashboardViewModelTest {
         assertEquals(listOf(ProcessTag.RCLONE), serverHost.started)
         assertEquals("a failed start must not leave the service foreground", listOf(ProcessTag.RCLONE), serverHost.stopped)
         assertTrue(viewModel.uiState.value.statusMessage?.startsWith("Failed to start") == true)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testStartIsRefusedWithoutLocalNetworkAccess() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        isLocalNetworkGranted = false
+
+        // No binary is packaged in the JVM test, so reaching the process manager would also fail.
+        // The gate must short-circuit before the host is touched at all.
+        viewModel.startRclone()
+
+        assertTrue(
+            "the foreground service must not be started for an unreachable server",
+            serverHost.started.isEmpty(),
+        )
+        assertEquals(DashboardViewModel.LOCAL_NETWORK_DENIED_MESSAGE, viewModel.uiState.value.statusMessage)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testStartLogsTheDeniedPermissionToTheConsole() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        val logsCollectJob = backgroundScope.launch { viewModel.filteredLogs.collect() }
+        isLocalNetworkGranted = false
+
+        viewModel.startRclone()
+
+        val entry = viewModel.filteredLogs.value.single()
+        assertEquals(ProcessTag.RCLONE, entry.processTag)
+        assertEquals(LogSource.STDERR, entry.source)
+        assertTrue(entry.message.contains("local network access is denied"))
+        collectJob.cancel()
+        logsCollectJob.cancel()
+    }
+
+    @Test
+    fun testStartProceedsWhenLocalNetworkAccessIsGranted() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        isLocalNetworkGranted = true
+
+        viewModel.startRclone()
+
+        assertEquals(listOf(ProcessTag.RCLONE), serverHost.started)
         collectJob.cancel()
     }
 

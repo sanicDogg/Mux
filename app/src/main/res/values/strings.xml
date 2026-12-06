@@ -128,6 +128,9 @@
     <string name="acc_clear_console_logs">Clear logs</string>
     <string name="acc_open_terminal_inspector">Open Terminal Inspector</string>
 
+    <string name="local_network_denied_title">Local Network Access Denied</string>
+    <string name="local_network_denied_body">The SFTP server can run, but Android drops incoming connections on the local network until this app is granted the Nearby devices permission. Grant it in Settings \u2192 Apps \u2192 Mux \u2192 Permissions.</string>
+
     <!-- Permission banner -->
     <string name="permission_banner_title">Notification Listener Access Required</string>
     <string name="permission_banner_body">Grant notification listener permission in system settings to enable notification interception and forwarding.</string>

@@ -20,6 +20,9 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
 import com.example.mux.process.model.LogSource
@@ -34,6 +38,7 @@ import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.tuna.TunaConfig
+import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.ui.components.ProcessStatusCard
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
@@ -52,6 +57,12 @@ fun DashboardScreen(
     val clipboardLabel = stringResource(R.string.console_clipboard_label)
     val copiedMessage = stringResource(R.string.console_logs_copied)
 
+    var isLocalNetworkGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
+    LifecycleResumeEffect(context) {
+        isLocalNetworkGranted = LocalNetworkAccess.isGranted(context)
+        onPauseOrDispose { }
+    }
+
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
             snackbarHostState?.showSnackbar(msg)
@@ -63,6 +74,7 @@ fun DashboardScreen(
         rcloneStatus = state.rcloneStatus,
         tunaStatus = state.tunaStatus,
         isRestartRequired = state.isRestartRequired,
+        isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
         logs = logs,
         sourceFilter = state.sourceFilter,
         tagFilter = state.tagFilter,
@@ -92,6 +104,7 @@ fun DashboardContent(
     rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
     isRestartRequired: Boolean = false,
+    isLocalNetworkDenied: Boolean = false,
     logs: List<ProcessLogEntry>,
     sourceFilter: LogSourceFilter,
     tagFilter: LogTagFilter,
@@ -120,6 +133,10 @@ fun DashboardContent(
     ) {
         if (isRestartRequired) {
             RestartRequiredBanner(onRestart = onStartRclone)
+        }
+
+        if (isLocalNetworkDenied) {
+            LocalNetworkDeniedBanner()
         }
 
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
@@ -181,6 +198,35 @@ fun DashboardContent(
                 .weight(1f)
                 .padding(bottom = bottomInset)
         )
+    }
+}
+
+@Composable
+private fun LocalNetworkDeniedBanner() {
+    val spacing = MaterialTheme.spacing
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.microGap)
+        ) {
+            Text(
+                text = stringResource(R.string.local_network_denied_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Text(
+                text = stringResource(R.string.local_network_denied_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
     }
 }
 
@@ -251,6 +297,32 @@ private fun DashboardScreenPreview() {
         DashboardContent(
             rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
             tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
+            logs = dashboardPreviewLogs(),
+            sourceFilter = LogSourceFilter.ALL,
+            tagFilter = LogTagFilter.ALL,
+            isAutoScrollEnabled = true,
+            onStartRclone = {},
+            onStartTuna = {},
+            onStopRclone = {},
+            onStopTuna = {},
+            onSourceFilterSelected = {},
+            onTagFilterSelected = {},
+            onToggleAutoScroll = {},
+            onClearLogs = {},
+            onCopyLogs = {},
+            onOpenTerminalInspector = {}
+        )
+    }
+}
+
+@Preview(name = "Local network denied", showBackground = true, widthDp = 420, heightDp = 900)
+@Composable
+private fun DashboardLocalNetworkDeniedPreview() {
+    MuxTheme(dynamicColor = false) {
+        DashboardContent(
+            rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
+            tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
+            isLocalNetworkDenied = true,
             logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,
             tagFilter = LogTagFilter.ALL,

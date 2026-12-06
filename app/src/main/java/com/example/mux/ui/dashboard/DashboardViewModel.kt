@@ -13,6 +13,7 @@ import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunaProcessController
+import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.service.ServerHost
 import com.example.mux.service.ServiceBackedServerHost
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,7 @@ class DashboardViewModel(
     private val tunaProcessController: TunaProcessController,
     private val processLogRepository: ProcessLogRepository,
     private val serverHost: ServerHost,
+    private val isLocalNetworkGranted: () -> Boolean = { true },
 ) : ViewModel() {
 
     private val _sourceFilter = MutableStateFlow(LogSourceFilter.ALL)
@@ -110,6 +112,18 @@ class DashboardViewModel(
 
     fun startRclone() {
         viewModelScope.launch {
+            if (!isLocalNetworkGranted()) {
+                processLogRepository.addLog(
+                    ProcessTag.RCLONE,
+                    LogSource.STDERR,
+                    "[SYSTEM] Refusing to start SFTP server: local network access is denied, so " +
+                        "inbound connections would be silently dropped by the platform. " +
+                        "Grant the 'Nearby devices' permission and retry.",
+                )
+                _statusMessage.value = LOCAL_NETWORK_DENIED_MESSAGE
+                return@launch
+            }
+
             serverHost.start(ProcessTag.RCLONE)
             serverHost.clearRestartRequired()
             val result = rcloneProcessController.startServer()
@@ -180,6 +194,14 @@ class DashboardViewModel(
         }
     }
 
+    companion object {
+        internal const val LOCAL_NETWORK_DENIED_MESSAGE =
+            "Cannot start the SFTP server: local network access is denied. On Android 17+ this " +
+                "permission is required to accept incoming connections — without it, clients " +
+                "hang on 'Connecting…' instead of connecting. Grant 'Nearby devices' for Mux in " +
+                "system settings."
+    }
+
     class Factory(
         private val app: MuxApplication = MuxApplication.instance,
     ) : ViewModelProvider.Factory {
@@ -191,6 +213,7 @@ class DashboardViewModel(
                 tunaProcessController = app.tunaProcessController,
                 processLogRepository = app.processLogRepository,
                 serverHost = ServiceBackedServerHost(app),
+                isLocalNetworkGranted = { LocalNetworkAccess.isGranted(app) },
             ) as T
         }
     }
