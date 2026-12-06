@@ -1,15 +1,16 @@
 package com.example.mux.process
 
+import com.example.mux.process.manager.BinaryManager
+import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.rclone.VfsCacheMode
-import com.example.mux.process.manager.BinaryManager
-import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,7 +39,7 @@ class RcloneProcessControllerTest {
         tempFolder.create()
         logRepository = DefaultProcessLogRepository(coroutineScope = testScope)
         processManager = NativeProcessManager(logRepository, coroutineScope = testScope)
-        binaryManager = BinaryManager(tempFolder.root)
+        binaryManager = BinaryManager(nativeLibraryDir = null)
         configManager = RcloneConfigManager(tempFolder.root)
         rcloneController = RcloneProcessController(
             processManager = processManager,
@@ -62,6 +63,22 @@ class RcloneProcessControllerTest {
     }
 
     @Test
+    fun `buildCommand points the VFS cache inside app storage`() {
+        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+
+        val cacheDirIndex = command.indexOf("--cache-dir")
+        assertTrue(cacheDirIndex >= 0)
+        assertEquals(configManager.vfsCacheDir.absolutePath, command[cacheDirIndex + 1])
+    }
+
+    @Test
+    fun `buildCommand always includes no-modtime`() {
+        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+
+        assertTrue(command.contains("--no-modtime"))
+    }
+
+    @Test
     fun `buildCommand omits credentials when not configured`() {
         val config = RcloneConfig(rootPath = tempFolder.root.absolutePath)
         val command = rcloneController.buildCommand(config)
@@ -69,6 +86,92 @@ class RcloneProcessControllerTest {
         assertFalse(command.contains("--user"))
         assertFalse(command.contains("--pass"))
         assertFalse(command.contains("--read-only"))
+    }
+
+    @Test
+    fun `buildCommand adds no-auth when no credentials are configured`() {
+        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath)
+        val command = rcloneController.buildCommand(config)
+
+        assertTrue(command.contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand treats blank credentials as absent and adds no-auth`() {
+        val config = RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            userName = "   ",
+            obscuredPassword = "",
+        )
+        val command = rcloneController.buildCommand(config)
+
+        assertFalse(command.contains("--user"))
+        assertFalse(command.contains("--pass"))
+        assertTrue(command.contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand omits no-auth when a user name is configured`() {
+        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath, userName = "muxuser")
+        val command = rcloneController.buildCommand(config)
+
+        assertTrue(command.contains("--user"))
+        assertFalse(command.contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand omits no-auth when authorized-keys is supplied via extra flags`() {
+        val config = RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            extraFlags = listOf("--authorized-keys", "/data/keys/authorized_keys"),
+        )
+        val command = rcloneController.buildCommand(config)
+
+        assertFalse(command.contains("--no-auth"))
+        assertTrue(command.contains("--authorized-keys"))
+    }
+
+    @Test
+    fun `buildCommand omits no-auth when no-auth is already supplied via extra flags`() {
+        val config = RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            extraFlags = listOf("--no-auth"),
+        )
+        val command = rcloneController.buildCommand(config)
+
+        assertEquals(1, command.count { it == "--no-auth" })
+    }
+
+    @Test
+    fun `buildCommand adds verbose logging by default`() {
+        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+
+        assertTrue(command.contains("-v"))
+    }
+
+    @Test
+    fun `buildCommand does not duplicate verbosity when a log level is supplied`() {
+        val config = RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            extraFlags = listOf("--log-level", "DEBUG"),
+        )
+        val command = rcloneController.buildCommand(config)
+
+        assertEquals(1, command.count { it == "--log-level" })
+        assertFalse(command.contains("-v"))
+        assertFalse(command.contains("-vv"))
+    }
+
+    @Test
+    fun `buildCommand does not duplicate verbosity when -vv is supplied`() {
+        val config = RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            extraFlags = listOf("-vv"),
+        )
+        val command = rcloneController.buildCommand(config)
+
+        assertTrue(command.contains("-vv"))
+        assertFalse(command.contains("-v"))
     }
 
     @Test
@@ -88,15 +191,26 @@ class RcloneProcessControllerTest {
         assertTrue(command.contains("muxuser"))
         assertTrue(command.contains("--pass"))
         assertTrue(command.contains("obscured-secret"))
+        assertFalse(command.contains("--no-auth"))
         assertTrue(command.contains("--read-only"))
         assertTrue(command.contains("writes"))
         assertEquals(listOf("--log-level", "DEBUG"), command.takeLast(2))
     }
 
     @Test
-    fun `startServer rejects invalid port without spawning a process`() {
+    fun `startServer rejects an invalid port without spawning a process`() = testScope.runTest {
         val result = rcloneController.startServer(
             RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 22)
+        )
+
+        assertTrue(result.isFailure)
+        assertFalse(rcloneController.isServerRunning())
+    }
+
+    @Test
+    fun `startServer fails when the binary is not packaged for this ABI`() = testScope.runTest {
+        val result = rcloneController.startServer(
+            RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 2022)
         )
 
         assertTrue(result.isFailure)

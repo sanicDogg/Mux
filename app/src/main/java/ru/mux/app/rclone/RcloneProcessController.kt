@@ -20,15 +20,14 @@ class RcloneProcessController(
     private val configManager: RcloneConfigManager,
     private val logRepository: ProcessLogRepository,
 ) {
-    val rcloneBinaryFile: File
-        get() = binaryManager.getBinaryFile("rclone")
+    /** The packaged executable, or `null` when it is not shipped for this ABI. */
+    val rcloneBinary: File? get() = binaryManager.findBinary(BINARY_NAME)
 
     fun buildCommand(config: RcloneConfig = configManager.loadConfig()): List<String> {
-        val executable = if (rcloneBinaryFile.exists()) {
-            rcloneBinaryFile.absolutePath
-        } else {
-            "rclone"
-        }
+        val executable = rcloneBinary?.absolutePath ?: BINARY_NAME
+        val userName = config.userName?.takeIf { it.isNotBlank() }
+        val obscuredPassword = config.obscuredPassword?.takeIf { it.isNotBlank() }
+        val extraFlags = config.extraFlags
 
         return buildList {
             add(executable)
@@ -41,61 +40,68 @@ class RcloneProcessController(
 
             // rclone only accepts obscured passwords via --pass, so auth flags are
             // emitted only when the user configured a credential pair.
-            config.userName?.let { user ->
+            userName?.let { user ->
                 add("--user")
                 add(user)
             }
-            config.obscuredPassword?.let { password ->
+            obscuredPassword?.let { password ->
                 add("--pass")
                 add(password)
+            }
+
+            if (userName == null &&
+                obscuredPassword == null &&
+                !hasNoAuth(extraFlags) &&
+                !hasAuthorizedKeys(extraFlags)
+            ) {
+                add(NO_AUTH_FLAG)
+            }
+
+            if (!hasLogLevel(extraFlags)) {
+                add(VERBOSE_FLAG)
             }
 
             add("--vfs-cache-mode")
             add(config.vfsCacheMode.value)
 
+            add("--cache-dir")
+            add(configManager.vfsCacheDir.absolutePath)
+
+            add("--no-modtime")
+
             if (config.readOnly) {
                 add("--read-only")
             }
 
-            addAll(config.extraFlags)
+            addAll(extraFlags)
         }
     }
 
-    fun startServer(config: RcloneConfig = configManager.loadConfig()): Result<ProcessStatus> {
+    suspend fun startServer(config: RcloneConfig = configManager.loadConfig()): Result<ProcessStatus> {
         if (!configManager.validateConfig(config)) {
             return Result.failure(
                 IllegalArgumentException("Invalid rclone config: port ${config.sftpPort}, root ${config.rootPath}")
             )
         }
 
-        val binaryFile = binaryManager.extractBinaryFromAssets("rclone", "rclone")
-        binaryManager.makeExecutable(binaryFile)
+        configManager.vfsCacheDir.mkdirs()
 
-        val command = buildCommand(config)
         return processManager.startProcess(
             tag = ProcessTag.RCLONE,
-            command = command,
+            command = buildCommand(config),
             workingDir = File(config.rootPath).takeIf { it.isDirectory } ?: configManager.serverDir,
         )
     }
 
-    fun stopServer(): Boolean {
-        return processManager.stopProcess(ProcessTag.RCLONE)
-    }
+    suspend fun stopServer(): Boolean = processManager.stopProcess(ProcessTag.RCLONE)
 
-    fun isServerRunning(): Boolean {
-        return processManager.isProcessRunning(ProcessTag.RCLONE)
-    }
+    fun isServerRunning(): Boolean = processManager.isProcessRunning(ProcessTag.RCLONE)
 
-    fun getServerStatus(): ProcessStatus {
-        return processManager.getProcessStatus(ProcessTag.RCLONE)
-    }
+    fun getServerStatus(): ProcessStatus = processManager.getProcessStatus(ProcessTag.RCLONE)
 
-    fun observeLogs(): Flow<String> {
-        return logRepository.logStream
-            .filter { it.processTag == ProcessTag.RCLONE }
-            .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
-    }
+    fun observeLogs(): Flow<String> = logRepository.logStream
+        .filter { it.processTag == ProcessTag.RCLONE }
+        .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
 
     /** e.g. `sftp -P 2022 user@<device-ip>` — handy for the dashboard subtitle. */
     fun buildConnectionHint(config: RcloneConfig = configManager.loadConfig()): String {
@@ -103,8 +109,25 @@ class RcloneProcessController(
         return "sftp -P ${config.sftpPort} $user@<device-ip>"
     }
 
+    private fun hasNoAuth(flags: List<String>): Boolean =
+        flags.any { it == NO_AUTH_FLAG || it.startsWith("$NO_AUTH_FLAG=") }
+
+    private fun hasAuthorizedKeys(flags: List<String>): Boolean =
+        flags.any { it == AUTHORIZED_KEYS_FLAG || it.startsWith("$AUTHORIZED_KEYS_FLAG=") }
+
+    private fun hasLogLevel(flags: List<String>): Boolean =
+        flags.any { SHORT_VERBOSE.matches(it) || it == LOG_LEVEL_FLAG || it.startsWith("$LOG_LEVEL_FLAG=") }
+
     companion object {
+        private const val BINARY_NAME = "rclone"
         private const val SERVE_COMMAND = "serve"
         private const val SERVE_BACKEND = "sftp"
+        private const val NO_AUTH_FLAG = "--no-auth"
+        private const val AUTHORIZED_KEYS_FLAG = "--authorized-keys"
+        private const val LOG_LEVEL_FLAG = "--log-level"
+        private const val VERBOSE_FLAG = "-v"
+
+        /** Matches `-v`, `-vv`, `-vvv`, ... but not `--verbose`. */
+        private val SHORT_VERBOSE = Regex("-v+")
     }
 }

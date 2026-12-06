@@ -13,6 +13,7 @@ import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunaProcessController
+import com.example.mux.service.ProcessServerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,8 @@ class DashboardViewModel(
     private val rcloneProcessController: RcloneProcessController,
     private val tunaProcessController: TunaProcessController,
     private val processLogRepository: ProcessLogRepository,
+    /** Promotes the app to a foreground process before a server is spawned. */
+    private val foregroundServiceStarter: () -> Unit = {},
 ) : ViewModel() {
 
     private val _sourceFilter = MutableStateFlow(LogSourceFilter.ALL)
@@ -95,12 +98,12 @@ class DashboardViewModel(
 
     fun startRclone() {
         viewModelScope.launch {
+            foregroundServiceStarter()
             val result = rcloneProcessController.startServer()
-            if (result.isFailure) {
-                _statusMessage.value = "Failed to start SFTP server: ${result.exceptionOrNull()?.message}"
-            } else {
-                _statusMessage.value = "SFTP server started."
-            }
+            _statusMessage.value = result.fold(
+                onSuccess = { "SFTP server started." },
+                onFailure = { "Failed to start SFTP server: ${it.message}" },
+            )
         }
     }
 
@@ -117,12 +120,12 @@ class DashboardViewModel(
 
     fun startTuna(config: TunaConfig = TunaConfig()) {
         viewModelScope.launch {
+            foregroundServiceStarter()
             val result = tunaProcessController.startTunnel(config)
-            if (result.isFailure) {
-                _statusMessage.value = "Failed to start Tuna tunnel: ${result.exceptionOrNull()?.message}"
-            } else {
-                _statusMessage.value = "Tuna tunnel started."
-            }
+            _statusMessage.value = result.fold(
+                onSuccess = { "Tuna tunnel started." },
+                onFailure = { "Failed to start Tuna tunnel: ${it.message}" },
+            )
         }
     }
 
@@ -163,7 +166,9 @@ class DashboardViewModel(
         }
     }
 
-    class Factory(private val app: MuxApplication = MuxApplication.instance) : ViewModelProvider.Factory {
+    class Factory(
+        private val app: MuxApplication = MuxApplication.instance,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return DashboardViewModel(
@@ -171,6 +176,7 @@ class DashboardViewModel(
                 rcloneProcessController = app.rcloneProcessController,
                 tunaProcessController = app.tunaProcessController,
                 processLogRepository = app.processLogRepository,
+                foregroundServiceStarter = { ProcessServerService.start(app) },
             ) as T
         }
     }

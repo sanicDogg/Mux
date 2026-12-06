@@ -2,12 +2,13 @@ package com.example.mux.process
 
 import com.example.mux.process.manager.BinaryManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayInputStream
 import java.io.File
 
 class BinaryManagerTest {
@@ -15,57 +16,44 @@ class BinaryManagerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private lateinit var nativeLibDir: File
     private lateinit var binaryManager: BinaryManager
 
     @Before
     fun setup() {
         tempFolder.create()
-        binaryManager = BinaryManager(
-            filesDir = tempFolder.root,
-            assetsOpener = { ByteArrayInputStream("echo test".toByteArray()) }
-        )
+        nativeLibDir = tempFolder.newFolder("lib")
+        binaryManager = BinaryManager(nativeLibraryDir = nativeLibDir)
     }
 
     @Test
-    fun `binDir creates directory and ensures execution permissions`() {
-        val binDir = binaryManager.binDir
-        assertTrue(binDir.exists())
-        assertTrue(binDir.isDirectory)
-        assertTrue(binDir.canExecute())
+    fun `findBinary resolves the lib-prefixed shared object name`() {
+        val packaged = File(nativeLibDir, "librclone.so").apply { writeText("mock binary") }
+
+        assertEquals(packaged.absolutePath, binaryManager.findBinary("rclone")?.absolutePath)
+        assertTrue(binaryManager.isBinaryAvailable("rclone"))
     }
 
     @Test
-    fun `makeExecutable sets execution permission on file and parent directory`() {
-        val dummyFile = File(binaryManager.binDir, "dummy_bin")
-        dummyFile.writeText("#!/bin/sh\necho hi")
+    fun `findBinary normalises already-prefixed names`() {
+        val packaged = File(nativeLibDir, "librclone.so").apply { writeText("mock binary") }
 
-        val executable = binaryManager.makeExecutable(dummyFile)
-        assertTrue(executable)
-        assertTrue(dummyFile.canExecute())
-        assertTrue(binaryManager.binDir.canExecute())
+        assertEquals(packaged.absolutePath, binaryManager.findBinary("librclone.so")?.absolutePath)
     }
 
     @Test
-    fun `extractBinaryFromAssets extracts file and sets execution rights`() {
-        val binary = binaryManager.extractBinaryFromAssets("rclone", "rclone")
-        assertTrue(binary.exists())
-        assertTrue(binary.canExecute())
-        assertTrue(binary.parentFile?.canExecute() == true)
+    fun `findBinary returns null when the binary is not packaged for this ABI`() {
+        assertNull(binaryManager.findBinary("rclone"))
+        assertFalse(binaryManager.isBinaryAvailable("rclone"))
     }
 
     @Test
-    fun `getBinaryFile prefers nativeLibraryDir file when present`() {
-        val nativeLibFolder = tempFolder.newFolder("lib")
-        val nativeLibFile = File(nativeLibFolder, "librclone.so").apply { writeText("mock binary") }
+    fun `findBinary returns null when nativeLibraryDir is unavailable`() {
+        assertNull(BinaryManager(nativeLibraryDir = null).findBinary("rclone"))
+    }
 
-        val bm = BinaryManager(
-            filesDir = tempFolder.root,
-            assetsOpener = { ByteArrayInputStream("echo test".toByteArray()) },
-            nativeLibraryDir = nativeLibFolder
-        )
-
-        val resolved = bm.getBinaryFile("rclone")
-        assertEquals(nativeLibFile.absolutePath, resolved.absolutePath)
-        assertTrue(bm.isBinaryAvailable("rclone"))
+    @Test(expected = ru.mux.app.process.manager.BinaryNotFoundException::class)
+    fun `requireBinary throws when the binary is missing`() {
+        binaryManager.requireBinary("rclone")
     }
 }

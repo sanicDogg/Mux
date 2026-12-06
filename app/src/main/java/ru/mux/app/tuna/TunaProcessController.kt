@@ -30,16 +30,13 @@ class TunaProcessController(
     private val binaryManager: BinaryManager,
     private val logRepository: ProcessLogRepository
 ) {
-    val tunaBinaryFile: File
-        get() = binaryManager.getBinaryFile("tuna")
+    /** The packaged executable, or `null` when it is not shipped for this ABI. */
+    val tunaBinary: File? get() = binaryManager.findBinary(BINARY_NAME)
 
     fun buildCommand(config: TunaConfig): List<String> {
+        val executable = tunaBinary?.absolutePath ?: BINARY_NAME
+
         val command = mutableListOf<String>()
-        val executable = if (tunaBinaryFile.exists()) {
-            tunaBinaryFile.absolutePath
-        } else {
-            "tuna"
-        }
         command.add(executable)
         command.add(config.protocol.value)
         command.add(config.localPort.toString())
@@ -61,33 +58,24 @@ class TunaProcessController(
         return command
     }
 
-    fun startTunnel(config: TunaConfig): Result<ProcessStatus> {
-        val binaryFile = binaryManager.extractBinaryFromAssets("tuna", "tuna")
-        binaryManager.makeExecutable(binaryFile)
-
-        val command = buildCommand(config)
-        return processManager.startProcess(
+    suspend fun startTunnel(config: TunaConfig): Result<ProcessStatus> =
+        processManager.startProcess(
             tag = ProcessTag.TUNA,
-            command = command,
-            workingDir = binaryManager.binDir
+            command = buildCommand(config),
+            workingDir = processManager.sandbox?.homeDir,
         )
-    }
 
-    fun stopTunnel(): Boolean {
-        return processManager.stopProcess(ProcessTag.TUNA)
-    }
+    suspend fun stopTunnel(): Boolean = processManager.stopProcess(ProcessTag.TUNA)
 
-    fun isTunnelRunning(): Boolean {
-        return processManager.isProcessRunning(ProcessTag.TUNA)
-    }
+    fun isTunnelRunning(): Boolean = processManager.isProcessRunning(ProcessTag.TUNA)
 
-    fun getTunnelStatus(): ProcessStatus {
-        return processManager.getProcessStatus(ProcessTag.TUNA)
-    }
+    fun getTunnelStatus(): ProcessStatus = processManager.getProcessStatus(ProcessTag.TUNA)
 
-    fun observeLogs(): Flow<String> {
-        return logRepository.logStream
-            .filter { it.processTag == ProcessTag.TUNA }
-            .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
+    fun observeLogs(): Flow<String> = logRepository.logStream
+        .filter { it.processTag == ProcessTag.TUNA }
+        .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
+
+    companion object {
+        private const val BINARY_NAME = "tuna"
     }
 }

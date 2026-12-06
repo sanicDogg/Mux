@@ -4,16 +4,30 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.mux.app.process.manager.BinaryNotFoundException
 import ru.mux.app.process.manager.NativeProcessManager
+import ru.mux.app.process.manager.ProcessStartupException
 import ru.mux.app.process.model.ProcessTag
 import ru.mux.app.process.repository.DefaultProcessLogRepository
+import ru.mux.app.process.sandbox.ProcessSandbox
+import java.io.File
 
+/**
+ * Exercises the real process manager against real child processes. Commands use absolute
+ * interpreter paths because binaries are resolved exclusively from `nativeLibraryDir`.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NativeProcessManagerTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -22,65 +36,104 @@ class NativeProcessManagerTest {
 
     @Before
     fun setup() {
+        tempFolder.create()
         logRepository = DefaultProcessLogRepository(coroutineScope = testScope)
-        processManager = NativeProcessManager(logRepository, coroutineScope = testScope)
+        processManager = NativeProcessManager(
+            logRepository = logRepository,
+            coroutineScope = testScope,
+            stopTimeoutMs = 200L,
+        )
     }
 
     @Test
-    fun `startProcess executes system command and logs stdout`() = testScope.runTest {
-        val command = listOf("sh", "-c", "echo 'Hello from test process'")
+    fun `startProcess runs the command and captures stdout`() = testScope.runTest {
+        val result = processManager.startProcess(
+            ProcessTag.CUSTOM,
+            listOf(SHELL, "-c", "echo 'Hello from test process'"),
+        )
 
-        val result = processManager.startProcess(ProcessTag.CUSTOM, command)
         assertTrue(result.isSuccess)
-
-        var logs = logRepository.getLogsForProcess(ProcessTag.CUSTOM)
-        var attempts = 0
-        while (logs.none { it.message.contains("Hello from test process") } && attempts < 20) {
-            Thread.sleep(100)
-            attempts++
-            logs = logRepository.getLogsForProcess(ProcessTag.CUSTOM)
-        }
-
-        assertTrue(logs.any { it.message.contains("Hello from test process") })
+        assertTrue(logRepository.getLogsForProcess(ProcessTag.CUSTOM).any { it.message.contains("Hello from test process") })
+        assertFalse(processManager.isProcessRunning(ProcessTag.CUSTOM))
     }
 
     @Test
-    fun `isProcessRunning returns false for non-existent process`() {
+    fun `startProcess injects the sandbox environment into the child`() = testScope.runTest {
+        val sandbox = ProcessSandbox(
+            homeDir = tempFolder.newFolder("home"),
+            configHomeDir = tempFolder.newFolder("config"),
+            cacheHomeDir = tempFolder.newFolder("cache"),
+            tempDir = tempFolder.newFolder("tmp"),
+        )
+        val manager = NativeProcessManager(
+            logRepository = logRepository,
+            sandbox = sandbox,
+            coroutineScope = testScope,
+            stopTimeoutMs = 200L,
+        )
+
+        manager.startProcess(ProcessTag.CUSTOM, listOf(SHELL, "-c", "echo \"HOME=\$HOME\""))
+
+        val logs = logRepository.getLogsForProcess(ProcessTag.CUSTOM)
+        assertTrue(logs.any { it.message == "HOME=${sandbox.homeDir.absolutePath}" })
+    }
+
+    @Test
+    fun `startProcess fails when the binary is not packaged`() = testScope.runTest {
+        val result = processManager.startProcess(
+            ProcessTag.RCLONE,
+            listOf("rclone", "serve", "sftp", tempFolder.root.absolutePath),
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is BinaryNotFoundException)
         assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
     }
 
     @Test
-    fun `startProcess fails if process with same tag is running`() = testScope.runTest {
-        val command = listOf("sleep", "10")
-        val firstStart = processManager.startProcess(ProcessTag.TUNA, command)
-        assertTrue(firstStart.isSuccess)
-        assertTrue(processManager.isProcessRunning(ProcessTag.TUNA))
+    fun `startProcess surfaces the real exit code and stderr instead of simulating`() = testScope.runTest {
+        val result = processManager.startProcess(
+            ProcessTag.RCLONE,
+            listOf(SHELL, "-c", "echo 'address already in use' >&2; exit 1"),
+        )
 
-        val secondStart = processManager.startProcess(ProcessTag.TUNA, command)
-        assertTrue(secondStart.isFailure)
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ProcessStartupException
+        assertEquals(1, failure.exitCode)
+        assertEquals(listOf("address already in use"), failure.stderr)
+        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
+        assertFalse(processManager.getProcessStatus(ProcessTag.RCLONE).isRunning)
+    }
+
+    @Test
+    fun `startProcess rejects a duplicate tag while the first is still running`() = testScope.runTest {
+        assertTrue(processManager.startProcess(ProcessTag.TUNA, listOf(SHELL, "-c", "sleep 5")).isSuccess)
+
+        val second = processManager.startProcess(ProcessTag.TUNA, listOf(SHELL, "-c", "sleep 5"))
+        assertTrue(second.isFailure)
 
         processManager.stopProcess(ProcessTag.TUNA)
     }
 
     @Test
-    fun `stopProcess terminates running process`() = testScope.runTest {
-        val command = listOf("sleep", "10")
-        val startResult = processManager.startProcess(ProcessTag.RCLONE, command)
-        assertTrue(startResult.isSuccess)
-
+    fun `stopProcess terminates a running process and clears the status`() = testScope.runTest {
+        processManager.startProcess(ProcessTag.RCLONE, listOf(SHELL, "-c", "sleep 5"))
         assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
 
-        val stopped = processManager.stopProcess(ProcessTag.RCLONE)
-        assertTrue(stopped)
-
+        assertTrue(processManager.stopProcess(ProcessTag.RCLONE))
         assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
+        assertFalse(processManager.getProcessStatus(ProcessTag.RCLONE).isRunning)
     }
 
     @Test
-    fun `stopAllProcesses terminates all active processes`() = testScope.runTest {
-        processManager.startProcess(ProcessTag.RCLONE, listOf("sleep", "10"))
-        processManager.startProcess(ProcessTag.TUNA, listOf("sleep", "10"))
+    fun `stopProcess on an idle tag succeeds without throwing`() = testScope.runTest {
+        assertTrue(processManager.stopProcess(ProcessTag.RCLONE))
+    }
 
+    @Test
+    fun `stopAllProcesses terminates every active process`() = testScope.runTest {
+        processManager.startProcess(ProcessTag.RCLONE, listOf(SHELL, "-c", "sleep 5"))
+        processManager.startProcess(ProcessTag.TUNA, listOf(SHELL, "-c", "sleep 5"))
         assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
         assertTrue(processManager.isProcessRunning(ProcessTag.TUNA))
 
@@ -90,47 +143,7 @@ class NativeProcessManagerTest {
         assertFalse(processManager.isProcessRunning(ProcessTag.TUNA))
     }
 
-    @Test
-    fun `startProcess falls back gracefully to SimulatedProcess when binary execution fails`() = testScope.runTest {
-        val invalidCommand = listOf("/nonexistent/path/to/rclone", "serve", "sftp", "/tmp")
-
-        val result = processManager.startProcess(ProcessTag.RCLONE, invalidCommand)
-        assertTrue(result.isSuccess)
-        assertTrue(processManager.isProcessRunning(ProcessTag.RCLONE))
-
-        var logs = logRepository.getLogsForProcess(ProcessTag.RCLONE)
-        var attempts = 0
-        while (logs.none { it.message.contains("[rclone] SFTP server listening on :2022") } && attempts < 20) {
-            Thread.sleep(100)
-            attempts++
-            logs = logRepository.getLogsForProcess(ProcessTag.RCLONE)
-        }
-
-        assertTrue(logs.any { it.message.contains("[rclone] SFTP server listening on :2022") })
-
-        processManager.stopProcess(ProcessTag.RCLONE)
-        assertFalse(processManager.isProcessRunning(ProcessTag.RCLONE))
-    }
-
-    @Test
-    fun `startProcess falls back gracefully to SimulatedProcess for Tuna logs`() = testScope.runTest {
-        val invalidCommand = listOf("/nonexistent/path/to/tuna", "http", "8080")
-
-        val result = processManager.startProcess(ProcessTag.TUNA, invalidCommand)
-        assertTrue(result.isSuccess)
-        assertTrue(processManager.isProcessRunning(ProcessTag.TUNA))
-
-        var logs = logRepository.getLogsForProcess(ProcessTag.TUNA)
-        var attempts = 0
-        while (logs.none { it.message.contains("[tuna] Tunnel established at https://mux-tunnel.tuna.am -> http://localhost:8080") } && attempts < 20) {
-            Thread.sleep(100)
-            attempts++
-            logs = logRepository.getLogsForProcess(ProcessTag.TUNA)
-        }
-
-        assertTrue(logs.any { it.message.contains("[tuna] Tunnel established at https://mux-tunnel.tuna.am -> http://localhost:8080") })
-
-        processManager.stopProcess(ProcessTag.TUNA)
-        assertFalse(processManager.isProcessRunning(ProcessTag.TUNA))
+    private companion object {
+        val SHELL: String = File("/bin/sh").takeIf { it.exists() }?.absolutePath ?: "sh"
     }
 }

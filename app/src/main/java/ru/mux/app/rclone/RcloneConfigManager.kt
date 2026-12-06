@@ -56,6 +56,13 @@ class RcloneConfigManager(
     val configFile: File
         get() = File(serverDir, "rclone-serve.properties")
 
+    /**
+     * Location of rclone's VFS cache. Kept inside app-private storage: rclone otherwise
+     * falls back to the process temp directory, which the app UID cannot write to.
+     */
+    val vfsCacheDir: File
+        get() = File(baseDir, "rclone-vfs-cache")
+
     /** Directory exposed over SFTP by default. */
     val defaultRootDir: File by lazy {
         File(baseDir, "rclone-root").apply {

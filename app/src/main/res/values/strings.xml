@@ -177,4 +177,11 @@
     <string name="no_notifications_match_hint">Try a different search or status filter.</string>
     <string name="device_state_unavailable_title">Device state unavailable</string>
     <string name="device_state_unavailable_body">No snapshot has been captured yet. Enable device-state forwarding in Settings and wait for a device event.</string>
+
+    <!-- Foreground service hosting the native servers -->
+    <string name="service_notification_channel_name">Server status</string>
+    <string name="service_notification_channel_description">Keeps the SFTP server and tunnel running in the background.</string>
+    <string name="service_notification_title">Mux server running</string>
+    <string name="service_notification_text_starting">Starting…</string>
+    <string name="service_notification_action_stop">Stop</string>
 </resources>
