@@ -13,7 +13,8 @@ import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunaProcessController
-import com.example.mux.service.ProcessServerService
+import com.example.mux.service.ServerHost
+import com.example.mux.service.ServiceBackedServerHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,8 @@ data class DashboardUiState(
     val tagFilter: LogTagFilter = LogTagFilter.ALL,
     val isAutoScrollEnabled: Boolean = true,
     val statusMessage: String? = null,
+    /** `true` when the OS revoked the foreground state; the server must be restarted. */
+    val isRestartRequired: Boolean = false,
 )
 
 class DashboardViewModel(
@@ -39,8 +42,7 @@ class DashboardViewModel(
     private val rcloneProcessController: RcloneProcessController,
     private val tunaProcessController: TunaProcessController,
     private val processLogRepository: ProcessLogRepository,
-    /** Promotes the app to a foreground process before a server is spawned. */
-    private val foregroundServiceStarter: () -> Unit = {},
+    private val serverHost: ServerHost,
 ) : ViewModel() {
 
     private val _sourceFilter = MutableStateFlow(LogSourceFilter.ALL)
@@ -48,23 +50,33 @@ class DashboardViewModel(
     private val _isAutoScrollEnabled = MutableStateFlow(true)
     private val _statusMessage = MutableStateFlow<String?>(null)
 
-    val uiState: StateFlow<DashboardUiState> = combine(
-        nativeProcessManager.processStatuses,
+    private data class Filters(
+        val source: LogSourceFilter,
+        val tag: LogTagFilter,
+        val autoScroll: Boolean,
+        val message: String?,
+    )
+
+    private val filtersFlow = combine(
         _sourceFilter,
         _tagFilter,
         _isAutoScrollEnabled,
         _statusMessage,
-    ) { statuses, sourceFilter, tagFilter, isAutoScroll, statusMessage ->
-        val rcloneStatus = statuses[ProcessTag.RCLONE] ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false)
-        val tunaStatus = statuses[ProcessTag.TUNA] ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false)
+    ) { source, tag, autoScroll, message -> Filters(source, tag, autoScroll, message) }
 
+    val uiState: StateFlow<DashboardUiState> = combine(
+        nativeProcessManager.processStatuses,
+        serverHost.restartRequired,
+        filtersFlow,
+    ) { statuses, restartRequired, filters ->
         DashboardUiState(
-            rcloneStatus = rcloneStatus,
-            tunaStatus = tunaStatus,
-            sourceFilter = sourceFilter,
-            tagFilter = tagFilter,
-            isAutoScrollEnabled = isAutoScroll,
-            statusMessage = statusMessage,
+            rcloneStatus = statuses[ProcessTag.RCLONE] ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
+            tunaStatus = statuses[ProcessTag.TUNA] ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
+            sourceFilter = filters.source,
+            tagFilter = filters.tag,
+            isAutoScrollEnabled = filters.autoScroll,
+            statusMessage = filters.message,
+            isRestartRequired = restartRequired,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -98,11 +110,15 @@ class DashboardViewModel(
 
     fun startRclone() {
         viewModelScope.launch {
-            foregroundServiceStarter()
+            serverHost.start(ProcessTag.RCLONE)
+            serverHost.clearRestartRequired()
             val result = rcloneProcessController.startServer()
             _statusMessage.value = result.fold(
                 onSuccess = { "SFTP server started." },
-                onFailure = { "Failed to start SFTP server: ${it.message}" },
+                onFailure = {
+                    serverHost.stop(ProcessTag.RCLONE)
+                    "Failed to start SFTP server: ${it.message}"
+                },
             )
         }
     }
@@ -110,21 +126,22 @@ class DashboardViewModel(
     fun stopRclone() {
         viewModelScope.launch {
             val success = rcloneProcessController.stopServer()
-            if (!success) {
-                _statusMessage.value = "Failed to stop SFTP server"
-            } else {
-                _statusMessage.value = "SFTP server stopped."
-            }
+            serverHost.stop(ProcessTag.RCLONE)
+            _statusMessage.value = if (success) "SFTP server stopped." else "Failed to stop SFTP server"
         }
     }
 
     fun startTuna(config: TunaConfig = TunaConfig()) {
         viewModelScope.launch {
-            foregroundServiceStarter()
+            serverHost.start(ProcessTag.TUNA)
+            serverHost.clearRestartRequired()
             val result = tunaProcessController.startTunnel(config)
             _statusMessage.value = result.fold(
                 onSuccess = { "Tuna tunnel started." },
-                onFailure = { "Failed to start Tuna tunnel: ${it.message}" },
+                onFailure = {
+                    serverHost.stop(ProcessTag.TUNA)
+                    "Failed to start Tuna tunnel: ${it.message}"
+                },
             )
         }
     }
@@ -132,11 +149,8 @@ class DashboardViewModel(
     fun stopTuna() {
         viewModelScope.launch {
             val success = tunaProcessController.stopTunnel()
-            if (!success) {
-                _statusMessage.value = "Failed to stop Tuna tunnel"
-            } else {
-                _statusMessage.value = "Tuna tunnel stopped."
-            }
+            serverHost.stop(ProcessTag.TUNA)
+            _statusMessage.value = if (success) "Tuna tunnel stopped." else "Failed to stop Tuna tunnel"
         }
     }
 
@@ -176,7 +190,7 @@ class DashboardViewModel(
                 rcloneProcessController = app.rcloneProcessController,
                 tunaProcessController = app.tunaProcessController,
                 processLogRepository = app.processLogRepository,
-                foregroundServiceStarter = { ProcessServerService.start(app) },
+                serverHost = ServiceBackedServerHost(app),
             ) as T
         }
     }

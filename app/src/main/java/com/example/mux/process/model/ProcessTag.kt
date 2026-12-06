@@ -1,3 +1,7 @@
 package com.example.mux.process.model
 
-typealias ProcessTag = ru.mux.app.process.model.ProcessTag
+enum class ProcessTag {
+    RCLONE,
+    TUNA,
+    CUSTOM
+}

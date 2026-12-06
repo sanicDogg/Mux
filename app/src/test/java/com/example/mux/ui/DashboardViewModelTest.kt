@@ -8,6 +8,7 @@ import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.tuna.TunaProcessController
+import com.example.mux.service.ServerHost
 import com.example.mux.ui.dashboard.DashboardViewModel
 import com.example.mux.ui.dashboard.LogSourceFilter
 import com.example.mux.ui.dashboard.LogTagFilter
@@ -40,12 +41,37 @@ class DashboardViewModelTest {
     private lateinit var rcloneProcessController: RcloneProcessController
     private lateinit var tunaProcessController: TunaProcessController
     private lateinit var viewModel: DashboardViewModel
+    private lateinit var serverHost: RecordingServerHost
+
+    /** Records host/stop calls without touching Android services. */
+    private class RecordingServerHost : ServerHost {
+        override val restartRequired = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val started = mutableListOf<ProcessTag>()
+        val stopped = mutableListOf<ProcessTag>()
+        var cleared = 0
+
+        override fun start(tag: ProcessTag) {
+            started += tag
+        }
+
+        override fun stop(tag: ProcessTag) {
+            stopped += tag
+        }
+
+        override fun clearRestartRequired() {
+            cleared++
+        }
+    }
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         processLogRepository = DefaultProcessLogRepository()
-        nativeProcessManager = NativeProcessManager(processLogRepository)
+        nativeProcessManager = NativeProcessManager(
+            logRepository = processLogRepository,
+            ioDispatcher = testDispatcher,
+        )
+        serverHost = RecordingServerHost()
 
         val binaryManager = BinaryManager(tempFolder.root)
         val rcloneConfigManager = RcloneConfigManager(tempFolder.root)
@@ -63,6 +89,7 @@ class DashboardViewModelTest {
             rcloneProcessController = rcloneProcessController,
             tunaProcessController = tunaProcessController,
             processLogRepository = processLogRepository,
+            serverHost = serverHost,
         )
     }
 
@@ -85,6 +112,39 @@ class DashboardViewModelTest {
         assertEquals(LogTagFilter.ALL, state.tagFilter)
         collectJob.cancel()
         logsCollectJob.cancel()
+    }
+
+    @Test
+    fun testFailedStartReleasesTheForegroundHost() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        // No binary is packaged in the JVM test, so startServer() fails.
+        viewModel.startRclone()
+
+        assertEquals(listOf(ProcessTag.RCLONE), serverHost.started)
+        assertEquals("a failed start must not leave the service foreground", listOf(ProcessTag.RCLONE), serverHost.stopped)
+        assertTrue(viewModel.uiState.value.statusMessage?.startsWith("Failed to start") == true)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testStopReleasesTheForegroundHost() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.stopRclone()
+
+        assertEquals(listOf(ProcessTag.RCLONE), serverHost.stopped)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testRestartRequiredIsSurfacedInUiState() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        serverHost.restartRequired.value = true
+
+        assertTrue(viewModel.uiState.value.isRestartRequired)
+        collectJob.cancel()
     }
 
     @Test

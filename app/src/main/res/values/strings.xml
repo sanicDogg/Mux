@@ -184,4 +184,7 @@
     <string name="service_notification_title">Mux server running</string>
     <string name="service_notification_text_starting">Starting…</string>
     <string name="service_notification_action_stop">Stop</string>
+    <string name="service_restart_required_title">Server stopped by the system</string>
+    <string name="service_restart_required_body">Android ended the background time limit. Start the server again to resume.</string>
+    <string name="service_restart_required_action">Restart server</string>
 </resources>

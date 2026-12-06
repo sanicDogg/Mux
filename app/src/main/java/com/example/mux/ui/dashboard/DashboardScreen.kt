@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -57,6 +62,7 @@ fun DashboardScreen(
     DashboardContent(
         rcloneStatus = state.rcloneStatus,
         tunaStatus = state.tunaStatus,
+        isRestartRequired = state.isRestartRequired,
         logs = logs,
         sourceFilter = state.sourceFilter,
         tagFilter = state.tagFilter,
@@ -85,6 +91,7 @@ fun DashboardScreen(
 fun DashboardContent(
     rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
+    isRestartRequired: Boolean = false,
     logs: List<ProcessLogEntry>,
     sourceFilter: LogSourceFilter,
     tagFilter: LogTagFilter,
@@ -111,6 +118,10 @@ fun DashboardContent(
             .padding(spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
+        if (isRestartRequired) {
+            RestartRequiredBanner(onRestart = onStartRclone)
+        }
+
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
         val useTwoColumns = windowSizeClass.isWidthAtLeastBreakpoint(600)
         if (useTwoColumns) {
@@ -170,6 +181,41 @@ fun DashboardContent(
                 .weight(1f)
                 .padding(bottom = bottomInset)
         )
+    }
+}
+
+@Composable
+private fun RestartRequiredBanner(onRestart: () -> Unit) {
+    val spacing = MaterialTheme.spacing
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.service_restart_required_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = stringResource(R.string.service_restart_required_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            TextButton(onClick = onRestart) {
+                Text(stringResource(R.string.service_restart_required_action))
+            }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.example.mux.process
 
 import com.example.mux.process.manager.BinaryManager
+import com.example.mux.process.manager.BinaryNotFoundException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,7 +53,7 @@ class BinaryManagerTest {
         assertNull(BinaryManager(nativeLibraryDir = null).findBinary("rclone"))
     }
 
-    @Test(expected = ru.mux.app.process.manager.BinaryNotFoundException::class)
+    @Test(expected = BinaryNotFoundException::class)
     fun `requireBinary throws when the binary is missing`() {
         binaryManager.requireBinary("rclone")
     }

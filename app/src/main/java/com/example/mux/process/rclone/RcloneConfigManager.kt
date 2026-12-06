@@ -1,4 +1,4 @@
-package ru.mux.app.rclone
+package com.example.mux.process.rclone
 
 import java.io.File
 import java.util.Properties
