@@ -68,6 +68,83 @@ class RcloneProcessControllerTest {
     private fun valueOf(command: List<String>, flag: String): String? =
         command.indexOf(flag).takeIf { it >= 0 }?.let { command.getOrNull(it + 1) }
 
+    private fun httpConfig(
+        userName: String? = null,
+        password: String? = null,
+        port: Int = ServerProtocol.HTTP.defaultPort,
+        extraFlags: List<String> = emptyList(),
+    ) = RcloneConfig(
+        rootPath = tempFolder.root.absolutePath,
+        protocol = ServerProtocol.HTTP,
+        port = port,
+        userName = userName,
+        password = password,
+        extraFlags = extraFlags,
+    )
+
+    // --- HTTP backend -------------------------------------------------------------------
+
+    @Test
+    fun `buildCommand produces rclone serve http invocation`() {
+        val command = rcloneController.buildCommand(httpConfig())
+
+        assertEquals("serve", command[1])
+        assertEquals("http", command[2])
+        assertEquals(tempFolder.root.absolutePath, command[3])
+        assertEquals(":8080", valueOf(command, "--addr"))
+    }
+
+    @Test
+    fun `buildCommand optimises HTTP the same way as WebDAV`() {
+        val command = rcloneController.buildCommand(httpConfig())
+
+        assertEquals("64M", valueOf(command, "--buffer-size"))
+        assertTrue("--no-modtime must be present", command.contains("--no-modtime"))
+        assertEquals("off", valueOf(command, "--vfs-cache-mode"))
+        assertEquals(configManager.vfsCacheDir.absolutePath, valueOf(command, "--cache-dir"))
+        assertTrue(command.contains("-v"))
+    }
+
+    @Test
+    fun `buildCommand never emits no-auth for HTTP`() {
+        // serve http serves anonymously without --user, and has no --no-auth flag to begin with.
+        assertFalse(rcloneController.buildCommand(httpConfig()).contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand emits plain text credentials for HTTP`() {
+        val command = rcloneController.buildCommand(
+            httpConfig(userName = "mux", password = "plain-secret")
+        )
+
+        assertEquals("mux", valueOf(command, "--user"))
+        assertEquals("plain-secret", valueOf(command, "--pass"))
+    }
+
+    @Test
+    fun `buildCommand omits credentials for HTTP when only one half is configured`() {
+        assertFalse(rcloneController.buildCommand(httpConfig(userName = "mux")).contains("--user"))
+        assertFalse(
+            rcloneController.buildCommand(httpConfig(password = "plain-secret")).contains("--pass")
+        )
+    }
+
+    @Test
+    fun `HTTP tunnel forwards port 8080 over HTTP`() {
+        val tunnel = rcloneController.tunnelConfig(httpConfig())
+
+        assertEquals(TunnelProtocol.HTTP, tunnel.protocol)
+        assertEquals(8080, tunnel.localPort)
+    }
+
+    @Test
+    fun `buildConnectionHint renders a browser url for HTTP`() {
+        assertEquals(
+            "http://<device-ip>:8080",
+            rcloneController.buildConnectionHint(httpConfig()),
+        )
+    }
+
     // --- WebDAV backend -----------------------------------------------------------------
 
     @Test

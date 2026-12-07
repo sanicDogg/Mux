@@ -108,6 +108,7 @@
     <!-- Dashboard: protocol picker + credentials -->
     <string name="protocol_label">Protocol</string>
     <string name="protocol_webdav_desc">Fastest for large transfers — Finder ⌘K, Explorer, browsers, rclone.</string>
+    <string name="protocol_http_desc">Read-only — browse and stream in any browser, or pull with curl, wget, rclone.</string>
     <string name="protocol_sftp_desc">Classic SFTP — WinSCP, sshfs, rclone mount.</string>
     <string name="credentials_generate">Generate password</string>
     <string name="credentials_clear">Passwordless</string>

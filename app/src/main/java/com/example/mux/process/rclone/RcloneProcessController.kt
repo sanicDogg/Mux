@@ -69,7 +69,7 @@ class RcloneProcessController(
             // rather than the original mtime, which is exactly what fast bulk transfers want.
             add(NO_MODTIME_FLAG)
 
-            if (protocol == ServerProtocol.WEBDAV && !hasFlag(BUFFER_SIZE_FLAG, extraFlags)) {
+            if (protocol != ServerProtocol.SFTP && !hasFlag(BUFFER_SIZE_FLAG, extraFlags)) {
                 // Larger transfer buffers mean fewer read/write syscalls per gigabyte.
                 add(BUFFER_SIZE_FLAG)
                 add(DEFAULT_BUFFER_SIZE)
@@ -87,7 +87,7 @@ class RcloneProcessController(
      * The Tuna tunnel that actually reaches this server.
      *
      * Port *and* mode are derived from the protocol, so the tunnel can never forward to a
-     * different port than the server bound: `http 8080` for WebDAV, `tcp 2022` for SFTP.
+     * different port than the server bound: `http 8080` for WebDAV/HTTP, `tcp 2022` for SFTP.
      */
     fun tunnelConfig(config: RcloneConfig = configManager.loadConfig()): TunaConfig = TunaConfig(
         localPort = config.port,
@@ -125,7 +125,7 @@ class RcloneProcessController(
     fun buildConnectionHint(config: RcloneConfig = configManager.loadConfig()): String =
         when (config.protocol) {
             ServerProtocol.SFTP -> "sftp -P ${config.port} ${config.userName ?: "Anonymous"}@<device-ip>"
-            ServerProtocol.WEBDAV -> "http://<device-ip>:${config.port}"
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://<device-ip>:${config.port}"
         }
 
     private fun hasFlag(flag: String, flags: List<String>): Boolean =

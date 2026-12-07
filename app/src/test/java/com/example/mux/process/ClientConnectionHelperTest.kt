@@ -21,6 +21,13 @@ class ClientConnectionHelperTest {
         password = "plain-secret",
     )
 
+    private val httpConfig = RcloneConfig(
+        rootPath = "/storage/emulated/0",
+        protocol = ServerProtocol.HTTP,
+        userName = "mux",
+        password = "plain-secret",
+    )
+
     private val tunaEndpoint = TunaPublicUrl(
         url = "https://quiet-otter.tuna.am",
         scheme = "https",
@@ -247,6 +254,110 @@ class ClientConnectionHelperTest {
         )
 
         assertTrue(command.contains("user='mux''admin'"))
+    }
+
+    // --- HTTP (read-only) ----------------------------------------------------------------
+
+    @Test
+    fun `local HTTP url points at the device on the server port`() {
+        val details = ClientConnectionHelper.forLocal(httpConfig, "192.168.31.157")!!
+
+        assertEquals("http://mux:plain-secret@192.168.31.157:8080", details.url)
+        assertEquals("HTTP · Local Wi-Fi · port 8080", details.summary)
+        assertTrue(details.isAuthenticated)
+    }
+
+    @Test
+    fun `tuna HTTP url is the browser url the tunnel announced`() {
+        val details = ClientConnectionHelper.forTuna(httpConfig, tunaEndpoint)!!
+
+        assertEquals("https://mux:plain-secret@quiet-otter.tuna.am", details.url)
+    }
+
+    @Test
+    fun `HTTP url is passwordless when no credentials are set`() {
+        val details = ClientConnectionHelper.forLocal(
+            httpConfig.copy(userName = null, password = null),
+            "192.168.31.157",
+        )!!
+
+        assertEquals("http://192.168.31.157:8080", details.url)
+        assertFalse(details.isAuthenticated)
+    }
+
+    @Test
+    fun `HTTP rclone command pulls from the device instead of pushing to it`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            httpConfig,
+            "http://192.168.31.157:8080",
+        )
+
+        // The http backend is read-only, so the remote must be the SOURCE argument.
+        assertEquals(
+            "rclone copy \":http,url='http://192.168.31.157:8080'," +
+                "user='mux',pass='${obscuredOf(command)}':\" ./PhoneBackup --transfers=8 -P",
+            command,
+        )
+        assertTrue(
+            "the remote must come before the local path",
+            command.indexOf(":http,") < command.indexOf("./PhoneBackup"),
+        )
+    }
+
+    @Test
+    fun `HTTP rclone command omits modify-window because it never writes`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            httpConfig,
+            "http://192.168.31.157:8080",
+        )
+
+        assertFalse("--modify-window" in command)
+    }
+
+    @Test
+    fun `HTTP rclone command passes the obscured password`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            httpConfig,
+            "http://192.168.31.157:8080",
+        )
+
+        assertEquals("plain-secret", ServerCredentialsGenerator.reveal(obscuredOf(command)))
+        assertFalse(command.contains("pass='plain-secret'"))
+    }
+
+    @Test
+    fun `HTTP rclone command omits auth options in passwordless mode`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            httpConfig.copy(userName = null, password = null),
+            "http://192.168.31.157:8080",
+        )
+
+        assertFalse(command.contains("user="))
+        assertFalse(command.contains("pass="))
+        assertTrue(command.contains("url='http://192.168.31.157:8080'"))
+    }
+
+    @Test
+    fun `HTTP rclone command carries the https scheme for a Tuna route`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            httpConfig,
+            "https://quiet-otter.tuna.am",
+        )
+
+        assertTrue(command.contains("url='https://quiet-otter.tuna.am'"))
+    }
+
+    @Test
+    fun `writable protocols still push local files to the device`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig,
+            "http://192.168.1.42:8080",
+        )
+
+        assertTrue(
+            "a writable backend keeps the local folder as the source",
+            command.indexOf("./PhoneBackup") < command.indexOf(":webdav,"),
+        )
     }
 
     /** The obscured password the command embedded, for assertions that must ignore its randomness. */

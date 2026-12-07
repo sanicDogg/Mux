@@ -96,6 +96,7 @@ private fun ProtocolOption(
     val spacing = MaterialTheme.spacing
     val description = when (protocol) {
         ServerProtocol.WEBDAV -> stringResource(R.string.protocol_webdav_desc)
+        ServerProtocol.HTTP -> stringResource(R.string.protocol_http_desc)
         ServerProtocol.SFTP -> stringResource(R.string.protocol_sftp_desc)
     }
 

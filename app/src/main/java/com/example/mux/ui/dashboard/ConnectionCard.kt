@@ -168,6 +168,24 @@ private fun CopyableRow(
     }
 }
 
+@Preview(name = "HTTP (read-only)", showBackground = true, widthDp = 420)
+@Composable
+private fun ConnectionCardHttpPreview() {
+    MuxTheme(dynamicColor = false) {
+        val httpConfig = com.example.mux.process.rclone.RcloneConfig(
+            rootPath = "/storage/emulated/0",
+            protocol = com.example.mux.process.rclone.ServerProtocol.HTTP,
+        )
+        ConnectionCard(
+            connections = listOfNotNull(
+                com.example.mux.process.rclone.ClientConnectionHelper
+                    .forLocal(httpConfig, "192.168.31.157"),
+            ),
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin)
+        )
+    }
+}
+
 @Preview(name = "Local + Tuna", showBackground = true, widthDp = 420)
 @Composable
 private fun ConnectionCardPreview() {

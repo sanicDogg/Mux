@@ -18,10 +18,8 @@ data class ServerCredentials(
     val obscuredPassword: String,
 ) {
     /** The exact `--pass` value for [protocol]. */
-    fun passwordFor(protocol: ServerProtocol): String = when (protocol) {
-        ServerProtocol.SFTP -> obscuredPassword
-        ServerProtocol.WEBDAV -> password
-    }
+    fun passwordFor(protocol: ServerProtocol): String =
+        if (protocol.requiresObscuredServerPassword) obscuredPassword else password
 
     /** Copies this pair onto [base], encoded for [base]'s protocol. */
     fun applyTo(base: RcloneConfig): RcloneConfig = base.copy(

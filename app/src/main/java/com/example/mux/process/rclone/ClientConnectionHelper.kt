@@ -99,13 +99,14 @@ object ClientConnectionHelper {
 
     private fun baseUrl(route: ConnectionRoute, config: RcloneConfig): String = when (route) {
         is ConnectionRoute.Local -> when (config.protocol) {
-            ServerProtocol.WEBDAV -> "http://${route.host}:${config.port}"
+            // WebDAV and HTTP are both plain HTTP servers; a browser cannot speak sftp://.
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://${route.host}:${config.port}"
             ServerProtocol.SFTP -> "sftp://${route.host}:${config.port}"
         }
 
         is ConnectionRoute.Tuna -> when (config.protocol) {
             // An HTTP tunnel terminates TLS for us, so Tuna's own URL is the one to paste.
-            ServerProtocol.WEBDAV -> route.endpoint.url
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> route.endpoint.url
             // A TCP tunnel just forwards a port; the scheme has to be rebuilt around it.
             ServerProtocol.SFTP -> "sftp://${route.endpoint.authority}"
         }
@@ -124,17 +125,32 @@ object ClientConnectionHelper {
     }
 
     /**
-     * A single-line `rclone copy` that mirrors a local folder onto the device.
+     * A single-line `rclone copy` for [config]'s protocol.
      *
      * Uses the connection-string remote form (`:webdav,url='…':`) rather than `--flag` pairs so
-     * the whole destination is one token the user can edit in place.
+     * the whole remote is one token the user can edit in place.
+     *
+     * The direction depends on the protocol: writable backends push the local folder **to** the
+     * device, while a read-only HTTP server can only be pulled **from** it — the remote would
+     * reject the upload. That is why the arguments swap places instead of sharing one shape.
      */
     fun buildRcloneCommand(
         config: RcloneConfig,
         baseUrl: String,
         sampleSource: String = SAMPLE_SOURCE,
     ): String {
-        val backend = config.protocol.backend
+        val remote = "\":${buildRemoteSpec(config, baseUrl)}:\""
+
+        return if (config.protocol.isReadOnly) {
+            "rclone copy $remote $sampleSource --transfers=$TRANSFERS -P"
+        } else {
+            "rclone copy $sampleSource $remote " +
+                "--transfers=$TRANSFERS --modify-window=$MODIFY_WINDOW -P"
+        }
+    }
+
+    /** The `backend,option=value,…` body of the connection string, unquoted. */
+    private fun buildRemoteSpec(config: RcloneConfig, baseUrl: String): String {
         val options = buildList {
             when (config.protocol) {
                 ServerProtocol.WEBDAV -> {
@@ -143,6 +159,9 @@ object ClientConnectionHelper {
                     // Nextcloud/ownCloud-specific ones.
                     add("vendor=other")
                 }
+
+                // The http and sftp backends have no `vendor` concept; both take url/host+port.
+                ServerProtocol.HTTP -> add("url='${escapeOption(baseUrl)}'")
 
                 ServerProtocol.SFTP -> {
                     // The sftp backend has no `url` option; it wants the parts separately.
@@ -157,15 +176,12 @@ object ClientConnectionHelper {
             obscuredForBackend(config)?.let { add("pass='${escapeOption(it)}'") }
         }
 
-        val destination = "\":$backend,${options.joinToString(",")}:\""
-
-        return "rclone copy $sampleSource $destination " +
-            "--transfers=$TRANSFERS --modify-window=$MODIFY_WINDOW -P"
+        return "${config.protocol.backend},${options.joinToString(",")}"
     }
 
     /** The password as a human reads it, when it can be recovered. */
     private fun plainPassword(config: RcloneConfig): String? = when (config.protocol) {
-        ServerProtocol.WEBDAV -> config.password?.takeIf { it.isNotBlank() }
+        ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password?.takeIf { it.isNotBlank() }
         ServerProtocol.SFTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.reveal(it) }
@@ -174,13 +190,13 @@ object ClientConnectionHelper {
     /**
      * The `pass` option for [config]'s backend, always in rclone's obscured form.
      *
-     * SFTP already stores the obscured value (rclone refuses plain text there). WebDAV stores the
-     * plain text, so it is obscured here — with rclone's own key, because the client's `rclone` is
-     * what has to decrypt it.
+     * SFTP already stores the obscured value (rclone refuses plain text there). WebDAV and HTTP
+     * store the plain text, so it is obscured here — with rclone's own key, because the client's
+     * `rclone` is what has to decrypt it.
      */
     private fun obscuredForBackend(config: RcloneConfig): String? = when (config.protocol) {
         ServerProtocol.SFTP -> config.password?.takeIf { it.isNotBlank() }
-        ServerProtocol.WEBDAV -> config.password
+        ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.obscure(it) }
     }
