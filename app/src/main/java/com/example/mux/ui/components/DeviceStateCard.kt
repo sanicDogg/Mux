@@ -107,7 +107,7 @@ fun DeviceStateCard(
                 InfoLine(stringResource(R.string.device_state_battery, deviceState.batteryLevel))
                 InfoLine(stringResource(R.string.device_state_signal, deviceState.signalStrength))
                 InfoLine(stringResource(R.string.device_state_airplane, if (deviceState.isAirplaneModeOn) yes else no))
-                InfoLine(stringResource(R.string.device_state_wifi, if (deviceState.isWifiConnected) deviceState.wifiName ?: yes else no))
+                InfoLine(stringResource(R.string.device_state_wifi, if (deviceState.isWifiConnected) yes else no))
                 val cellularLabel = deviceState.cellularOperators
                     .takeIf { it.isNotEmpty() }
                     ?.joinToString(", ")
@@ -150,7 +150,6 @@ private fun DeviceStateCardPreview() {
                 deviceState = DeviceStatePayload(
                     batteryLevel = 87,
                     isWifiConnected = true,
-                    wifiName = "HomeNet-5G",
                     isCellularConnected = true,
                     signalStrength = DeviceStatePayload.SIGNAL_HIGH,
                     cellularOperator = "Carrier",

@@ -20,9 +20,6 @@ data class DeviceStatePayload(
     @SerialName("isWifiConnected")
     val isWifiConnected: Boolean,
 
-    @SerialName("wifiName")
-    val wifiName: String? = null,
-
     @SerialName("isCellularConnected")
     val isCellularConnected: Boolean = false,
 

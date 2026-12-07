@@ -217,7 +217,7 @@ private fun RawJsonPayloadPreview() {
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap)
         ) {
             RawJsonPayload(
-                json = """{"type":"DEVICE_STATE","batteryLevel":87,"isWifiConnected":true,"wifiName":"HomeNet-5G","timestampIso":"2026-02-11T09:41:00Z"}"""
+                json = """{"type":"DEVICE_STATE","batteryLevel":87,"isWifiConnected":true,"timestampIso":"2026-02-11T09:41:00Z"}"""
             )
             RawJsonPayload(json = "")
         }

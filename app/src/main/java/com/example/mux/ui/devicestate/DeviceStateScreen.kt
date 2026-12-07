@@ -158,11 +158,10 @@ private fun DeviceStateScreenPreview() {
                 deviceState = DeviceStatePayload(
                     batteryLevel = 87,
                     isWifiConnected = true,
-                    wifiName = "HomeNet-5G",
                     timestamp = 1_756_288_800_000L,
                     timestampIso = "2026-08-27T10:00:00Z"
                 ),
-                deviceStateJson = """{"batteryLevel":87,"isWifiConnected":true,"wifiName":"HomeNet-5G"}""",
+                deviceStateJson = """{"batteryLevel":87,"isWifiConnected":true}""",
                 header = DeviceStateHeader(true, "http://192.168.1.100:8080/api/device-state")
             ),
             onResend = {}

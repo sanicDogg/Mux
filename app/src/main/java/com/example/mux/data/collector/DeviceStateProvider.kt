@@ -14,8 +14,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.wifi.WifiInfo
-import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Process
@@ -57,7 +55,6 @@ class DeviceStateProvider(
      */
     suspend fun capture(trigger: String? = null): DeviceStatePayload =
         withContext(Dispatchers.IO) {
-            val wifiName = readWifiName()
             val timestamp = System.currentTimeMillis()
             val includeClipboard = settingsRepository.isClipboardCaptureEnabled()
             val clipboardText = if (includeClipboard) readClipboardText() else null
@@ -66,7 +63,6 @@ class DeviceStateProvider(
                 batteryLevel = readBatteryLevel(),
                 isCharging = readIsCharging(),
                 isWifiConnected = readWifiConnected(),
-                wifiName = wifiName,
                 isCellularConnected = readCellularConnected(),
                 signalStrength = readSignalStrength(),
                 cellularOperator = readCellularOperator(),
@@ -121,49 +117,6 @@ class DeviceStateProvider(
         Settings.Global.getInt(appContext.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
     } catch (_: Exception) {
         false
-    }
-
-    /**
-     * Resolves the connected Wi-Fi SSID.
-     *
-     * On Android 10+ (API 29+) the deprecated [WifiManager.connectionInfo] is
-     * frequently stale or returns `<unknown ssid>`, so we first try the
-     * [NetworkCapabilities.transportInfo] of the active Wi-Fi network and only
-     * fall back to [WifiManager.connectionInfo] when that is unavailable (some
-     * OEMs / power states don't populate transportInfo). API 24–28 always use
-     * [WifiManager.connectionInfo].
-     */
-    private fun readWifiName(): String? = try {
-        if (!isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)) return null
-
-        val rawSsid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            readWifiSsidFromNetworkCapabilities() ?: readWifiSsidFromConnectionInfo()
-        } else {
-            readWifiSsidFromConnectionInfo()
-        }
-
-        rawSsid
-            ?.removeSurrounding("\"")
-            ?.takeIf { it.isNotBlank() }
-            ?.takeIf { it != WIFI_SSID_UNKNOWN }
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun readWifiSsidFromNetworkCapabilities(): String? {
-        val connectivityManager =
-            appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return null
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        return connectivityManager.activeNetwork?.let { network ->
-            connectivityManager.getNetworkCapabilities(network)?.transportInfo as? WifiInfo
-        }?.ssid
-    }
-
-    @Suppress("DEPRECATION")
-    private fun readWifiSsidFromConnectionInfo(): String? {
-        val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        return wifiManager?.connectionInfo?.ssid
     }
 
     private fun readWifiConnected(): Boolean = try {
@@ -414,29 +367,6 @@ class DeviceStateProvider(
         ""
     }
 
-    /**
-     * Maps the audio device address back to a [android.bluetooth.BluetoothDevice]
-     * and reads its user-facing name, guarding every permission-sensitive call so
-     * a missing [Manifest.permission.BLUETOOTH_CONNECT] degrades to `null`
-     * instead of throwing a [SecurityException].
-     */
-    @SuppressLint("MissingPermission")
-    private fun resolveBluetoothDeviceName(address: String?): String? {
-        if (address.isNullOrBlank()) return null
-        if (!canReadBluetoothNames()) return null
-        val adapter = (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
-            ?.adapter ?: return null
-        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return null
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                device.alias
-            } else {
-                @Suppress("DEPRECATION")
-                device.name
-            }
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
-
     /** True when the app may read remote Bluetooth device names/aliases. */
     private fun canReadBluetoothNames(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -571,9 +501,5 @@ class DeviceStateProvider(
         } else {
             emptySet()
         }
-
-        // Android reports this literal when the real SSID is unavailable,
-        // typically because location services are off (API 29+) or no permission.
-        const val WIFI_SSID_UNKNOWN = "<unknown ssid>"
     }
 }

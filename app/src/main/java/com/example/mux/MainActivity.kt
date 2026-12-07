@@ -40,7 +40,6 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     val missing = buildList {
-                        add(Manifest.permission.ACCESS_FINE_LOCATION)
                         add(Manifest.permission.READ_PHONE_STATE)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             add(Manifest.permission.BLUETOOTH_CONNECT)
