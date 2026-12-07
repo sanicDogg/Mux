@@ -61,7 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
-import com.example.mux.ui.components.PermissionBanner
+import com.example.mux.ui.components.NotificationAccessBanner
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
 
@@ -144,7 +144,7 @@ fun SettingsContent(
             .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        PermissionBanner(
+        NotificationAccessBanner(
             isNotificationListenerGranted = isNotificationListenerGranted,
             isNotificationForwardingEnabled = state.isNotificationForwardingEnabled,
             onGrantClick = onGrantPermissionClick
@@ -469,7 +469,7 @@ private fun SettingsPackageRulesPreview() {
 
 @Preview(name = "Permission missing", showBackground = true, widthDp = 360, heightDp = 900)
 @Composable
-private fun SettingsPermissionBannerPreview() {
+private fun SettingsNotificationAccessBannerPreview() {
     MuxTheme(dynamicColor = false) {
         SettingsPreviewContent(isNotificationListenerGranted = false)
     }
@@ -477,7 +477,7 @@ private fun SettingsPermissionBannerPreview() {
 
 @Preview(name = "Permission missing but interception off", showBackground = true, widthDp = 360, heightDp = 900)
 @Composable
-private fun SettingsPermissionBannerHiddenPreview() {
+private fun SettingsNotificationAccessBannerHiddenPreview() {
     MuxTheme(dynamicColor = false) {
         SettingsPreviewContent(
             isNotificationListenerGranted = false,

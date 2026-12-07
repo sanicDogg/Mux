@@ -1,28 +1,28 @@
 package com.example.mux.ui
 
-import com.example.mux.ui.components.shouldShowPermissionBanner
+import com.example.mux.ui.components.shouldShowNotificationAccessBanner
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Tests for [shouldShowPermissionBanner]: the red "Notification Listener Access Required"
+ * Tests for [shouldShowNotificationAccessBanner]: the red "Notification Listener Access Required"
  * banner must only appear when interception is enabled *and* listener access is missing.
  * Both the Settings and Notifications screens share this rule, so a regression here
  * would resurface the banner on both.
  */
-class PermissionBannerVisibilityTest {
+class NotificationAccessBannerVisibilityTest {
 
     @Test
     fun grantedPermissionNeverShowsBanner() {
         assertFalse(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = true,
                 isNotificationForwardingEnabled = true
             )
         )
         assertFalse(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = true,
                 isNotificationForwardingEnabled = false
             )
@@ -32,7 +32,7 @@ class PermissionBannerVisibilityTest {
     @Test
     fun missingPermissionWithInterceptionEnabledShowsBanner() {
         assertTrue(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = false,
                 isNotificationForwardingEnabled = true
             )
@@ -42,7 +42,7 @@ class PermissionBannerVisibilityTest {
     @Test
     fun missingPermissionWithInterceptionDisabledHidesBanner() {
         assertFalse(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = false,
                 isNotificationForwardingEnabled = false
             )
@@ -54,7 +54,7 @@ class PermissionBannerVisibilityTest {
         // Simulates the user flipping "Notification Interception" off while access is missing.
         var isForwardingEnabled = true
         assertTrue(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = false,
                 isNotificationForwardingEnabled = isForwardingEnabled
             )
@@ -62,7 +62,7 @@ class PermissionBannerVisibilityTest {
 
         isForwardingEnabled = false
         assertFalse(
-            shouldShowPermissionBanner(
+            shouldShowNotificationAccessBanner(
                 isNotificationListenerGranted = false,
                 isNotificationForwardingEnabled = isForwardingEnabled
             )

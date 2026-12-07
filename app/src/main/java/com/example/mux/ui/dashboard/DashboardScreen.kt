@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -27,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -47,6 +44,7 @@ import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.service.SharedStorageAccess
 import com.example.mux.ui.components.ProcessStatusCard
+import com.example.mux.ui.components.WarningBanner
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
 
@@ -269,66 +267,23 @@ fun DashboardContent(
 
 @Composable
 private fun LocalNetworkDeniedBanner() {
-    val spacing = MaterialTheme.spacing
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.contentPadding),
-            verticalArrangement = Arrangement.spacedBy(spacing.microGap)
-        ) {
-            Text(
-                text = stringResource(R.string.local_network_denied_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            Text(
-                text = stringResource(R.string.local_network_denied_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-        }
-    }
+    WarningBanner(
+        title = stringResource(R.string.local_network_denied_title),
+        body = stringResource(R.string.local_network_denied_body),
+    )
 }
 
 @Composable
 private fun RestartRequiredBanner(onRestart: () -> Unit) {
-    val spacing = MaterialTheme.spacing
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.contentPadding),
-            horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.service_restart_required_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-                Text(
-                    text = stringResource(R.string.service_restart_required_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
+    WarningBanner(
+        title = stringResource(R.string.service_restart_required_title),
+        body = stringResource(R.string.service_restart_required_body),
+        action = {
             TextButton(onClick = onRestart) {
                 Text(stringResource(R.string.service_restart_required_action))
             }
-        }
-    }
+        },
+    )
 }
 
 private val CONSOLE_HEIGHT = 360.dp

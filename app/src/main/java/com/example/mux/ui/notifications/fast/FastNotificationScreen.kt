@@ -71,7 +71,7 @@ import com.example.mux.data.repository.NotificationLogEntry
 import com.example.mux.ui.components.AppIcon
 import com.example.mux.ui.components.FilterChipGroup
 import com.example.mux.ui.components.ListenerStatusHeader
-import com.example.mux.ui.components.PermissionBanner
+import com.example.mux.ui.components.NotificationAccessBanner
 import com.example.mux.ui.components.RawJsonPayload
 import com.example.mux.ui.components.rememberAppInfo
 import com.example.mux.ui.theme.MuxTheme
@@ -129,7 +129,7 @@ fun FastNotificationScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        PermissionBanner(
+        NotificationAccessBanner(
             isNotificationListenerGranted = isNotificationListenerGranted,
             isNotificationForwardingEnabled = header.isForwardingEnabled,
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
