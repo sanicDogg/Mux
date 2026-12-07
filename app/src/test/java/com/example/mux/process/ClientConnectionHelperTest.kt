@@ -113,12 +113,62 @@ class ClientConnectionHelperTest {
             "http://192.168.1.42:8080",
         )
 
-        assertTrue(command.startsWith("rclone copy ./PhoneBackup :webdav,"))
-        assertTrue(command.contains("url='192.168.1.42:8080'"))
-        assertTrue(command.contains("vendor=other"))
-        assertTrue(command.contains("user='mux'"))
-        assertTrue(command.contains("--transfers=8"))
-        assertTrue(command.contains("--modify-window=1s"))
+        assertEquals(
+            "rclone copy ./PhoneBackup \":webdav,url='http://192.168.1.42:8080',vendor=other," +
+                "user='mux',pass='<obscured>':\" --transfers=8 --modify-window=1s -P",
+            command.replace(obscuredOf(command), "<obscured>"),
+        )
+    }
+
+    @Test
+    fun `rclone command keeps the scheme inside the url option`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig,
+            "http://192.168.1.42:8080",
+        )
+
+        assertTrue(
+            "--webdav-url takes a full URL, so the scheme belongs in the value",
+            command.contains("url='http://192.168.1.42:8080'"),
+        )
+    }
+
+    @Test
+    fun `rclone command keeps the https scheme for a Tuna route`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig,
+            "https://quiet-otter.tuna.am",
+        )
+
+        assertTrue(command.contains("url='https://quiet-otter.tuna.am'"))
+    }
+
+    @Test
+    fun `rclone command double-quotes the destination so zsh does not split it`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig,
+            "http://192.168.1.42:8080",
+        )
+
+        // The connection string is full of ':' and ','; unquoted it is shell syntax, not a token.
+        assertTrue(
+            "the destination must be a single double-quoted shell word",
+            command.contains(" \":webdav,"),
+        )
+        assertTrue(
+            "the destination must be closed before the flags",
+            command.contains(":\" --transfers=8"),
+        )
+    }
+
+    @Test
+    fun `rclone command ends with progress reporting`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig,
+            "http://192.168.1.42:8080",
+        )
+
+        assertTrue(command.endsWith("-P"))
     }
 
     @Test
@@ -128,7 +178,7 @@ class ClientConnectionHelperTest {
             "http://192.168.1.42:8080",
         )
 
-        val obscured = command.substringAfter("pass='").substringBefore("'")
+        val obscured = obscuredOf(command)
         assertTrue("a backend pass option must be present", obscured.isNotEmpty())
         assertEquals(
             "the obscured value must decrypt back to the configured password",
@@ -158,7 +208,7 @@ class ClientConnectionHelperTest {
 
         assertFalse(command.contains("user="))
         assertFalse(command.contains("pass="))
-        assertTrue(command.contains("url='192.168.1.42:8080'"))
+        assertTrue(command.contains("url='http://192.168.1.42:8080'"))
     }
 
     @Test
@@ -168,19 +218,38 @@ class ClientConnectionHelperTest {
             "sftp://192.168.1.42:2022",
         )
 
-        assertTrue(command.startsWith("rclone copy ./PhoneBackup :sftp,"))
+        assertTrue(command.startsWith("rclone copy ./PhoneBackup \":sftp,"))
+        // The sftp backend has no `url` option, so the scheme is not part of the value.
+        assertFalse(command.contains("url="))
         assertTrue(command.contains("host='192.168.1.42'"))
         assertTrue(command.contains("port=2022"))
         assertTrue(command.contains("user='mux'"))
     }
 
     @Test
-    fun `credentials with a comma are escaped so the connection string stays parseable`() {
+    fun `credentials with a comma stay inside the quoted value`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig.copy(userName = "mux,admin"),
             "http://192.168.1.42:8080",
         )
 
-        assertTrue(command.contains("user='mux\\,admin'"))
+        // rclone's parser treats ',' as a separator unless the value is quoted, and documents no
+        // backslash escape — so the comma must be carried verbatim inside the single quotes.
+        assertTrue(command.contains("user='mux,admin'"))
+        assertFalse(command.contains("mux\\,admin"))
     }
+
+    @Test
+    fun `credentials with a quote are doubled, not backslash-escaped`() {
+        val command = ClientConnectionHelper.buildRcloneCommand(
+            webdavConfig.copy(userName = "mux'admin"),
+            "http://192.168.1.42:8080",
+        )
+
+        assertTrue(command.contains("user='mux''admin'"))
+    }
+
+    /** The obscured password the command embedded, for assertions that must ignore its randomness. */
+    private fun obscuredOf(command: String): String =
+        command.substringAfter("pass='").substringBefore("'")
 }

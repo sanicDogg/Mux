@@ -138,13 +138,14 @@ object ClientConnectionHelper {
         val options = buildList {
             when (config.protocol) {
                 ServerProtocol.WEBDAV -> {
-                    add("url='${escapeOption(stripScheme(baseUrl))}'")
+                    add("url='${escapeOption(baseUrl)}'")
                     // "other" makes rclone send plain, standard WebDAV verbs instead of
                     // Nextcloud/ownCloud-specific ones.
                     add("vendor=other")
                 }
 
                 ServerProtocol.SFTP -> {
+                    // The sftp backend has no `url` option; it wants the parts separately.
                     add("host='${escapeOption(baseUrl.substringAfter("://").substringBefore(":"))}'")
                     add("port=${config.port}")
                 }
@@ -156,8 +157,10 @@ object ClientConnectionHelper {
             obscuredForBackend(config)?.let { add("pass='${escapeOption(it)}'") }
         }
 
-        return "rclone copy $sampleSource :$backend,${options.joinToString(",")}: " +
-            "--transfers=$TRANSFERS --modify-window=$MODIFY_WINDOW"
+        val destination = "\":$backend,${options.joinToString(",")}:\""
+
+        return "rclone copy $sampleSource $destination " +
+            "--transfers=$TRANSFERS --modify-window=$MODIFY_WINDOW -P"
     }
 
     /** The password as a human reads it, when it can be recovered. */
@@ -182,9 +185,6 @@ object ClientConnectionHelper {
             ?.let { ServerCredentialsGenerator.obscure(it) }
     }
 
-    /** Drops the `http(s)://` prefix; rclone wants a bare `host:port` URL. */
-    private fun stripScheme(url: String): String = url.substringAfter("://", url)
-
     /** Percent-encodes everything that would otherwise break an inline userinfo section. */
     private fun percentEncode(value: String): String = buildString {
         value.toByteArray(Charsets.UTF_8).forEach { byte ->
@@ -202,7 +202,5 @@ object ClientConnectionHelper {
         }
     }
 
-    /** rclone's connection-string parser treats `,` and `'` as delimiters. */
-    private fun escapeOption(value: String): String =
-        value.replace("'", "''").replace(",", "\\,")
+    private fun escapeOption(value: String): String = value.replace("'", "''")
 }
