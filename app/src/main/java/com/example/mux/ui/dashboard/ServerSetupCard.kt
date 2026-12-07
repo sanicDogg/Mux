@@ -1,0 +1,208 @@
+package com.example.mux.ui.dashboard
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.example.mux.R
+import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.ServerProtocol
+import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.spacing
+
+/**
+ * Protocol selection plus the credential controls for the file server.
+ *
+ * Kept separate from the start/stop card so the protocol can be changed while the server is
+ * stopped without touching process lifecycle state.
+ */
+@Composable
+fun ServerSetupCard(
+    config: RcloneConfig,
+    isServerRunning: Boolean,
+    onProtocolSelected: (ServerProtocol) -> Unit,
+    onGenerateCredentials: () -> Unit,
+    onClearCredentials: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
+        ) {
+            Text(
+                text = stringResource(R.string.protocol_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Column(modifier = Modifier.selectableGroup()) {
+                ServerProtocol.entries.forEach { protocol ->
+                    ProtocolOption(
+                        protocol = protocol,
+                        selected = config.protocol == protocol,
+                        enabled = !isServerRunning,
+                        onClick = { onProtocolSelected(protocol) },
+                    )
+                }
+            }
+
+            CredentialsRow(
+                config = config,
+                onGenerateCredentials = onGenerateCredentials,
+                onClearCredentials = onClearCredentials,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProtocolOption(
+    protocol: ServerProtocol,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    val description = when (protocol) {
+        ServerProtocol.WEBDAV -> stringResource(R.string.protocol_webdav_desc)
+        ServerProtocol.HTTP -> stringResource(R.string.protocol_http_desc)
+        ServerProtocol.SFTP -> stringResource(R.string.protocol_sftp_desc)
+    }
+
+    // The whole row is the touch target, so it stays comfortable at any font scale.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = spacing.microGap),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.iconGap),
+    ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            RadioButton(selected = selected, onClick = null, enabled = enabled)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${protocol.label} · ${protocol.tunnelProtocol.value} ${protocol.defaultPort}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CredentialsRow(
+    config: RcloneConfig,
+    onGenerateCredentials: () -> Unit,
+    onClearCredentials: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
+        if (config.isPasswordless) {
+            Text(
+                text = stringResource(R.string.credentials_none),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = stringResource(
+                    R.string.credentials_user_format,
+                    config.userName.orEmpty(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(spacing.microGap)) {
+            TextButton(onClick = onGenerateCredentials) {
+                Text(stringResource(R.string.credentials_generate))
+            }
+            if (!config.isPasswordless) {
+                TextButton(onClick = onClearCredentials) {
+                    Text(stringResource(R.string.credentials_clear))
+                }
+            }
+        }
+    }
+}
+
+@Preview(name = "WebDAV with credentials", showBackground = true, widthDp = 420)
+@Preview(name = "SFTP passwordless", showBackground = true, widthDp = 420)
+@Composable
+private fun ServerSetupCardPreview() {
+    MuxTheme(dynamicColor = false) {
+        Column(
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap)
+        ) {
+            ServerSetupCard(
+                config = RcloneConfig(
+                    rootPath = "/storage/emulated/0",
+                    protocol = ServerProtocol.WEBDAV,
+                    userName = "mux",
+                    password = "secret",
+                ),
+                isServerRunning = false,
+                onProtocolSelected = {},
+                onGenerateCredentials = {},
+                onClearCredentials = {},
+            )
+            ServerSetupCard(
+                config = RcloneConfig(
+                    rootPath = "/storage/emulated/0",
+                    protocol = ServerProtocol.SFTP,
+                ),
+                isServerRunning = true,
+                onProtocolSelected = {},
+                onGenerateCredentials = {},
+                onClearCredentials = {},
+            )
+        }
+    }
+}

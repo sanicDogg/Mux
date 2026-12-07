@@ -9,6 +9,7 @@ import com.example.mux.process.tuna.TunaProcessController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,7 +37,7 @@ class TunaProcessControllerTest {
         tempFolder.create()
         logRepository = DefaultProcessLogRepository(coroutineScope = testScope)
         processManager = NativeProcessManager(logRepository, coroutineScope = testScope)
-        binaryManager = BinaryManager(tempFolder.root)
+        binaryManager = BinaryManager(nativeLibraryDir = null)
         tunaController = TunaProcessController(processManager, binaryManager, logRepository)
     }
 
@@ -72,7 +73,15 @@ class TunaProcessControllerTest {
     }
 
     @Test
-    fun `isTunnelRunning returns status from process manager`() {
+    fun `startTunnel fails when the binary is not packaged for this ABI`() = testScope.runTest {
+        val result = tunaController.startTunnel(TunaConfig())
+
+        assertTrue(result.isFailure)
+        assertFalse(tunaController.isTunnelRunning())
+    }
+
+    @Test
+    fun `isTunnelRunning returns false initially`() {
         assertFalse(tunaController.isTunnelRunning())
     }
 }

@@ -162,16 +162,16 @@ private fun ProcessStatusCardPreview() {
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap)
         ) {
             ProcessStatusCard(
-                title = stringResource(R.string.dashboard_sftp_title),
+                title = stringResource(R.string.dashboard_file_server_title),
                 status = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 12345),
-                subtitle = stringResource(R.string.dashboard_sftp_subtitle),
+                subtitle = stringResource(R.string.dashboard_file_server_subtitle_running, "webdav", 8080),
                 onStartClick = {},
                 onStopClick = {}
             )
             ProcessStatusCard(
                 title = stringResource(R.string.dashboard_tuna_title),
                 status = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
-                subtitle = stringResource(R.string.dashboard_tuna_subtitle),
+                subtitle = stringResource(R.string.dashboard_tuna_subtitle_running, "http", 8080),
                 onStartClick = {},
                 onStopClick = {}
             )
