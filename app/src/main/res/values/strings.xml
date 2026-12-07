@@ -150,8 +150,10 @@
     <string name="acc_clear_console_logs">Clear logs</string>
     <string name="acc_open_terminal_inspector">Open Terminal Inspector</string>
 
-    <string name="local_network_denied_title">Local Network Access Denied</string>
-    <string name="local_network_denied_body">The SFTP server can run, but Android drops incoming connections on the local network until this app is granted the Nearby devices permission. Grant it in Settings \u2192 Apps \u2192 Mux \u2192 Permissions.</string>
+    <string name="local_network_denied_title">Local Network Access Required</string>
+    <string name="local_network_denied_body">Other devices on your Wi-Fi cannot reach the WebDAV, SFTP or HTTP server until Mux is allowed local network access.</string>
+    <string name="local_network_denied_action">Grant Access</string>
+    <string name="local_network_denied_action_settings">Open Settings</string>
 
     <!-- Dashboard: all-files access banner -->
     <string name="storage_access_banner_title">Shared Storage Restricted</string>

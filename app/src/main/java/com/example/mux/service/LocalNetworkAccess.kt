@@ -1,9 +1,14 @@
 package com.example.mux.service
 
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 
 /**
  * Single source of truth for whether this app may accept connections from the local network.
@@ -28,6 +33,11 @@ object LocalNetworkAccess {
     /** The API level that introduced [PERMISSION]. */
     internal const val API_ACCESS_LOCAL_NETWORK = 37
 
+    /** Private store remembering whether the runtime dialog was ever launched. */
+    private const val PREFERENCES_NAME = "local_network_access"
+
+    private const val KEY_HAS_REQUESTED = "has_requested"
+
     /** `true` when the inbound-local-network gate exists at all on this OS version. */
     fun isPermissionRequired(): Boolean = requiresPermission(Build.VERSION.SDK_INT)
 
@@ -49,4 +59,64 @@ object LocalNetworkAccess {
             PERMISSION,
         ) == PackageManager.PERMISSION_GRANTED
     }
+
+    /**
+     * Chooses between re-opening the runtime dialog and sending the user to the app's system
+     * settings page.
+     *
+     * `shouldShowRequestPermissionRationale` returns `false` in two very different situations:
+     * *before* the first request, and after the user permanently denied the permission ("Don't
+     * ask again", or a second denial on most OEM builds). [hasRequested] is what separates them —
+     * without it a permanent denial would look like a first ask, the dialog would never appear,
+     * and the banner's button would look broken.
+     *
+     * Pure so both branches can be covered by a JVM test instead of a device.
+     */
+    internal fun shouldOpenAppSettings(hasRequested: Boolean, shouldShowRationale: Boolean): Boolean =
+        hasRequested && !shouldShowRationale
+
+    /**
+     * Whether this app has ever launched the [PERMISSION] dialog.
+     *
+     * Persisted rather than held in memory so a permanent denial survives process death: the
+     * banner must keep routing the user to Settings on the next cold start instead of firing a
+     * dialog the system silently suppresses.
+     */
+    fun hasRequestedPermission(context: Context): Boolean = runCatching {
+        preferences(context).getBoolean(KEY_HAS_REQUESTED, false)
+    }.getOrDefault(false)
+
+    /**
+     * Records that the dialog is about to be shown. Called *before* the launch so a denial that
+     * never reaches the result callback still flips the banner onto the Settings path.
+     */
+    fun markPermissionRequested(context: Context) {
+        runCatching {
+            preferences(context).edit { putBoolean(KEY_HAS_REQUESTED, true) }
+        }
+    }
+
+    /**
+     * Opens the system page where the user can enable "Nearby devices" for this app.
+     *
+     * The app-scoped details page is used rather than the permission-group page because the
+     * latter is not implemented consistently across OEM builds; the details page always exists.
+     *
+     * @return `true` when a settings screen was launched.
+     */
+    fun openAppPermissionSettings(context: Context): Boolean {
+        if (!isPermissionRequired()) return false
+
+        return runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.isSuccess
+    }
+
+    private fun preferences(context: Context): SharedPreferences =
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 }

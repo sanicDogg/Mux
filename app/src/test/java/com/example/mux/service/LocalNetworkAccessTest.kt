@@ -31,4 +31,37 @@ class LocalNetworkAccessTest {
         }
     }
 
+    @Test
+    fun `first ask launches the runtime dialog instead of settings`() {
+        // Never requested and no rationale: this is the ordinary first launch, not a denial.
+        assertFalse(
+            LocalNetworkAccess.shouldOpenAppSettings(
+                hasRequested = false,
+                shouldShowRationale = false,
+            )
+        )
+    }
+
+    @Test
+    fun `soft denial keeps launching the runtime dialog`() {
+        // Still requesting and the system is willing to explain itself: ask again.
+        assertFalse(
+            LocalNetworkAccess.shouldOpenAppSettings(
+                hasRequested = true,
+                shouldShowRationale = true,
+            )
+        )
+    }
+
+    @Test
+    fun `permanent denial routes to app settings`() {
+        // Requested before, and the platform no longer offers a rationale: "Don't ask again".
+        // Launching the dialog here would be a silent no-op, which reads as a broken button.
+        assertTrue(
+            LocalNetworkAccess.shouldOpenAppSettings(
+                hasRequested = true,
+                shouldShowRationale = false,
+            )
+        )
+    }
 }

@@ -62,8 +62,8 @@ fun DashboardScreen(
     val clipboardLabel = stringResource(R.string.console_clipboard_label)
     val copiedMessage = stringResource(R.string.console_logs_copied)
 
-    var isLocalNetworkGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
     var isSharedStorageGranted by remember { mutableStateOf(SharedStorageAccess.isGranted(context)) }
+    var isLocalNetworkGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
     LifecycleResumeEffect(context) {
         isLocalNetworkGranted = LocalNetworkAccess.isGranted(context)
         isSharedStorageGranted = SharedStorageAccess.isGranted(context)
@@ -84,6 +84,7 @@ fun DashboardScreen(
         connections = state.connections,
         isRestartRequired = state.isRestartRequired,
         isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
+        onLocalNetworkGranted = { isLocalNetworkGranted = true },
         isSharedStorageDenied = SharedStorageAccess.isPermissionRequired() && !isSharedStorageGranted,
         servedRoot = state.config?.rootPath,
         onOpenStorageSettings = { SharedStorageAccess.openPermissionSettings(context) },
@@ -122,6 +123,7 @@ fun DashboardContent(
     connections: List<ClientConnectionDetails> = emptyList(),
     isRestartRequired: Boolean = false,
     isLocalNetworkDenied: Boolean = false,
+    onLocalNetworkGranted: () -> Unit = {},
     isSharedStorageDenied: Boolean = false,
     servedRoot: String? = null,
     onOpenStorageSettings: () -> Unit = {},
@@ -156,12 +158,15 @@ fun DashboardContent(
             .padding(spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        if (isRestartRequired) {
-            RestartRequiredBanner(onRestart = onStartRclone)
+        if (isLocalNetworkDenied) {
+            LocalNetworkAccessBanner(
+                isDenied = true,
+                onGranted = onLocalNetworkGranted,
+            )
         }
 
-        if (isLocalNetworkDenied) {
-            LocalNetworkDeniedBanner()
+        if (isRestartRequired) {
+            RestartRequiredBanner(onRestart = onStartRclone)
         }
 
         if (isSharedStorageDenied) {
@@ -263,14 +268,6 @@ fun DashboardContent(
                 .padding(bottom = bottomInset)
         )
     }
-}
-
-@Composable
-private fun LocalNetworkDeniedBanner() {
-    WarningBanner(
-        title = stringResource(R.string.local_network_denied_title),
-        body = stringResource(R.string.local_network_denied_body),
-    )
 }
 
 @Composable

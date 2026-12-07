@@ -17,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.ui.main.MainScreen
 import com.example.mux.ui.main.MainViewModel
 import com.example.mux.ui.theme.MuxTheme
@@ -43,9 +42,6 @@ class MainActivity : ComponentActivity() {
                         add(Manifest.permission.READ_PHONE_STATE)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             add(Manifest.permission.BLUETOOTH_CONNECT)
-                        }
-                        if (LocalNetworkAccess.isPermissionRequired()) {
-                            add(LocalNetworkAccess.PERMISSION)
                         }
                     }.filter {
                         ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
