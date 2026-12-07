@@ -30,13 +30,23 @@ import com.example.mux.R
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
 
+internal fun shouldShowPermissionBanner(
+    isNotificationListenerGranted: Boolean,
+    isNotificationForwardingEnabled: Boolean
+): Boolean = isNotificationForwardingEnabled && !isNotificationListenerGranted
+
+/**
+ * @param isNotificationListenerGranted whether the system notification listener access is granted.
+ * @param isNotificationForwardingEnabled current "Notification Interception" toggle state.
+ */
 @Composable
 fun PermissionBanner(
-    isGranted: Boolean,
+    isNotificationListenerGranted: Boolean,
+    isNotificationForwardingEnabled: Boolean,
     modifier: Modifier = Modifier,
     onGrantClick: (() -> Unit)? = null
 ) {
-    if (isGranted) return
+    if (!shouldShowPermissionBanner(isNotificationListenerGranted, isNotificationForwardingEnabled)) return
 
     val context = LocalContext.current
     val spacing = MaterialTheme.spacing
@@ -108,7 +118,8 @@ fun PermissionBanner(
 private fun PermissionBannerPreview() {
     MuxTheme(dynamicColor = false) {
         PermissionBanner(
-            isGranted = false,
+            isNotificationListenerGranted = false,
+            isNotificationForwardingEnabled = true,
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
             onGrantClick = {}
         )

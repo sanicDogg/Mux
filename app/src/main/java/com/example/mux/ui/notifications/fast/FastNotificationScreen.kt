@@ -129,9 +129,11 @@ fun FastNotificationScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (!isNotificationListenerGranted) {
-            PermissionBanner(isGranted = false, modifier = Modifier.padding(MaterialTheme.spacing.screenMargin))
-        }
+        PermissionBanner(
+            isNotificationListenerGranted = isNotificationListenerGranted,
+            isNotificationForwardingEnabled = header.isForwardingEnabled,
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+        )
         ListDetailPaneScaffold(
             directive = navigator.scaffoldDirective,
             value = navigator.scaffoldValue,

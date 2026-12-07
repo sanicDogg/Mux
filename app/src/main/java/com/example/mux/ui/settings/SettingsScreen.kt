@@ -144,9 +144,11 @@ fun SettingsContent(
             .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
-        if (!isNotificationListenerGranted) {
-            PermissionBanner(isGranted = false, onGrantClick = onGrantPermissionClick)
-        }
+        PermissionBanner(
+            isNotificationListenerGranted = isNotificationListenerGranted,
+            isNotificationForwardingEnabled = state.isNotificationForwardingEnabled,
+            onGrantClick = onGrantPermissionClick
+        )
 
         SettingsSection(
             title = stringResource(R.string.settings_notification_section),
@@ -423,10 +425,12 @@ private fun SettingToggleRow(
     }
 }
 
-private fun previewSettingsState() = SettingsUiState(
+private fun previewSettingsState(
+    isNotificationForwardingEnabled: Boolean = true
+) = SettingsUiState(
     serverUrl = "http://192.168.1.100:8080/api/pushes",
     apiKey = "token_12345",
-    isNotificationForwardingEnabled = true,
+    isNotificationForwardingEnabled = isNotificationForwardingEnabled,
     deviceStateUrl = "http://192.168.1.100:8080/api/device-state",
     isDeviceStateForwardingEnabled = true,
     packageRules = listOf("com.whatsapp", "com.telegram")
@@ -435,10 +439,11 @@ private fun previewSettingsState() = SettingsUiState(
 @Composable
 private fun SettingsPreviewContent(
     showPackageFiltering: Boolean = false,
-    isNotificationListenerGranted: Boolean = true
+    isNotificationListenerGranted: Boolean = true,
+    isNotificationForwardingEnabled: Boolean = true
 ) {
     SettingsContent(
-        state = previewSettingsState(),
+        state = previewSettingsState(isNotificationForwardingEnabled),
         isNotificationListenerGranted = isNotificationListenerGranted,
         onGrantPermissionClick = {}, onSaveServerUrl = {}, onSaveApiKey = {},
         onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
@@ -467,5 +472,16 @@ private fun SettingsPackageRulesPreview() {
 private fun SettingsPermissionBannerPreview() {
     MuxTheme(dynamicColor = false) {
         SettingsPreviewContent(isNotificationListenerGranted = false)
+    }
+}
+
+@Preview(name = "Permission missing but interception off", showBackground = true, widthDp = 360, heightDp = 900)
+@Composable
+private fun SettingsPermissionBannerHiddenPreview() {
+    MuxTheme(dynamicColor = false) {
+        SettingsPreviewContent(
+            isNotificationListenerGranted = false,
+            isNotificationForwardingEnabled = false
+        )
     }
 }
