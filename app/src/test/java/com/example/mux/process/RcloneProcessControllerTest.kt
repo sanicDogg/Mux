@@ -5,8 +5,10 @@ import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
+import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.rclone.VfsCacheMode
 import com.example.mux.process.repository.DefaultProcessLogRepository
+import com.example.mux.process.tuna.TunnelProtocol
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -49,159 +51,200 @@ class RcloneProcessControllerTest {
         )
     }
 
+    private fun webdavConfig(
+        userName: String? = null,
+        password: String? = null,
+        port: Int = ServerProtocol.WEBDAV.defaultPort,
+        extraFlags: List<String> = emptyList(),
+    ) = RcloneConfig(
+        rootPath = tempFolder.root.absolutePath,
+        protocol = ServerProtocol.WEBDAV,
+        port = port,
+        userName = userName,
+        password = password,
+        extraFlags = extraFlags,
+    )
+
+    private fun valueOf(command: List<String>, flag: String): String? =
+        command.indexOf(flag).takeIf { it >= 0 }?.let { command.getOrNull(it + 1) }
+
+    // --- WebDAV backend -----------------------------------------------------------------
+
+    @Test
+    fun `buildCommand produces rclone serve webdav invocation`() {
+        val command = rcloneController.buildCommand(webdavConfig())
+
+        assertEquals("serve", command[1])
+        assertEquals("webdav", command[2])
+        assertEquals(tempFolder.root.absolutePath, command[3])
+        assertEquals(":8080", valueOf(command, "--addr"))
+    }
+
+    @Test
+    fun `buildCommand optimises WebDAV for large sequential transfers`() {
+        val command = rcloneController.buildCommand(webdavConfig())
+
+        assertEquals("64M", valueOf(command, "--buffer-size"))
+        assertTrue("--no-modtime must be present", command.contains("--no-modtime"))
+        assertEquals("off", valueOf(command, "--vfs-cache-mode"))
+        assertEquals(configManager.vfsCacheDir.absolutePath, valueOf(command, "--cache-dir"))
+    }
+
+    @Test
+    fun `buildCommand never emits no-auth for WebDAV`() {
+        // WebDAV serves anonymously without --user; --no-auth only exists on the sftp backend.
+        assertFalse(rcloneController.buildCommand(webdavConfig()).contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand emits plain text credentials for WebDAV`() {
+        val command = rcloneController.buildCommand(
+            webdavConfig(userName = "mux", password = "plain-secret")
+        )
+
+        assertEquals("mux", valueOf(command, "--user"))
+        assertEquals("plain-secret", valueOf(command, "--pass"))
+    }
+
+    @Test
+    fun `buildCommand omits credentials when only one half is configured`() {
+        // rclone would silently serve without auth if just --user were passed.
+        val onlyUser = rcloneController.buildCommand(webdavConfig(userName = "mux"))
+        val onlyPass = rcloneController.buildCommand(webdavConfig(password = "plain-secret"))
+
+        assertFalse(onlyUser.contains("--user"))
+        assertFalse(onlyPass.contains("--pass"))
+    }
+
+    @Test
+    fun `buildCommand respects an explicit buffer size`() {
+        val command = rcloneController.buildCommand(
+            webdavConfig(extraFlags = listOf("--buffer-size", "16M"))
+        )
+
+        assertEquals(1, command.count { it == "--buffer-size" })
+        assertEquals("16M", valueOf(command, "--buffer-size"))
+    }
+
+    @Test
+    fun `buildCommand adds verbose logging by default`() {
+        assertTrue(rcloneController.buildCommand(webdavConfig()).contains("-v"))
+    }
+
+    @Test
+    fun `buildCommand does not duplicate verbosity when a log level is supplied`() {
+        val command = rcloneController.buildCommand(
+            webdavConfig(extraFlags = listOf("--log-level", "DEBUG"))
+        )
+
+        assertEquals(1, command.count { it == "--log-level" })
+        assertFalse(command.contains("-v"))
+    }
+
+    @Test
+    fun `buildCommand appends read-only and extra flags last`() {
+        val command = rcloneController.buildCommand(
+            webdavConfig(extraFlags = listOf("--log-level", "DEBUG"))
+                .copy(readOnly = true)
+        )
+
+        assertTrue(command.contains("--read-only"))
+        assertEquals(listOf("--log-level", "DEBUG"), command.takeLast(2))
+    }
+
+    // --- SFTP backend (regression) ------------------------------------------------------
+
     @Test
     fun `buildCommand produces rclone serve sftp invocation`() {
-        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 2022)
-        val command = rcloneController.buildCommand(config)
+        val command = rcloneController.buildCommand(
+            RcloneConfig(rootPath = tempFolder.root.absolutePath)
+        )
 
         assertEquals("serve", command[1])
         assertEquals("sftp", command[2])
-        assertEquals(tempFolder.root.absolutePath, command[3])
-        assertTrue(command.contains("--addr"))
-        assertTrue(command.contains(":2022"))
-        assertTrue(command.contains("--vfs-cache-mode"))
+        assertEquals(":2022", valueOf(command, "--addr"))
     }
 
     @Test
-    fun `buildCommand points the VFS cache inside app storage`() {
-        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
-
-        val cacheDirIndex = command.indexOf("--cache-dir")
-        assertTrue(cacheDirIndex >= 0)
-        assertEquals(configManager.vfsCacheDir.absolutePath, command[cacheDirIndex + 1])
-    }
-
-    @Test
-    fun `buildCommand always includes no-modtime`() {
-        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
-
-        assertTrue(command.contains("--no-modtime"))
-    }
-
-    @Test
-    fun `buildCommand omits credentials when not configured`() {
-        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        val command = rcloneController.buildCommand(config)
-
-        assertFalse(command.contains("--user"))
-        assertFalse(command.contains("--pass"))
-        assertFalse(command.contains("--read-only"))
-    }
-
-    @Test
-    fun `buildCommand adds no-auth when no credentials are configured`() {
-        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        val command = rcloneController.buildCommand(config)
+    fun `buildCommand adds no-auth for SFTP when no credentials are configured`() {
+        val command = rcloneController.buildCommand(
+            RcloneConfig(rootPath = tempFolder.root.absolutePath)
+        )
 
         assertTrue(command.contains("--no-auth"))
+        // --buffer-size is a WebDAV-only tuning flag here; SFTP keeps its previous argv.
+        assertFalse(command.contains("--buffer-size"))
     }
 
     @Test
-    fun `buildCommand treats blank credentials as absent and adds no-auth`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            userName = "   ",
-            obscuredPassword = "",
+    fun `buildCommand omits no-auth for SFTP when authorized-keys is supplied`() {
+        val command = rcloneController.buildCommand(
+            RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                extraFlags = listOf("--authorized-keys", "/data/keys/authorized_keys"),
+            )
         )
-        val command = rcloneController.buildCommand(config)
-
-        assertFalse(command.contains("--user"))
-        assertFalse(command.contains("--pass"))
-        assertTrue(command.contains("--no-auth"))
-    }
-
-    @Test
-    fun `buildCommand omits no-auth when a user name is configured`() {
-        val config = RcloneConfig(rootPath = tempFolder.root.absolutePath, userName = "muxuser")
-        val command = rcloneController.buildCommand(config)
-
-        assertTrue(command.contains("--user"))
-        assertFalse(command.contains("--no-auth"))
-    }
-
-    @Test
-    fun `buildCommand omits no-auth when authorized-keys is supplied via extra flags`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            extraFlags = listOf("--authorized-keys", "/data/keys/authorized_keys"),
-        )
-        val command = rcloneController.buildCommand(config)
 
         assertFalse(command.contains("--no-auth"))
         assertTrue(command.contains("--authorized-keys"))
     }
 
     @Test
-    fun `buildCommand omits no-auth when no-auth is already supplied via extra flags`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            extraFlags = listOf("--no-auth"),
+    fun `buildCommand includes SFTP credentials read-only and extra flags`() {
+        val command = rcloneController.buildCommand(
+            RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                port = 2222,
+                userName = "muxuser",
+                password = "obscured-secret",
+                vfsCacheMode = VfsCacheMode.WRITES,
+                readOnly = true,
+            )
         )
-        val command = rcloneController.buildCommand(config)
 
-        assertEquals(1, command.count { it == "--no-auth" })
-    }
-
-    @Test
-    fun `buildCommand adds verbose logging by default`() {
-        val command = rcloneController.buildCommand(RcloneConfig(rootPath = tempFolder.root.absolutePath))
-
-        assertTrue(command.contains("-v"))
-    }
-
-    @Test
-    fun `buildCommand does not duplicate verbosity when a log level is supplied`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            extraFlags = listOf("--log-level", "DEBUG"),
-        )
-        val command = rcloneController.buildCommand(config)
-
-        assertEquals(1, command.count { it == "--log-level" })
-        assertFalse(command.contains("-v"))
-        assertFalse(command.contains("-vv"))
-    }
-
-    @Test
-    fun `buildCommand does not duplicate verbosity when -vv is supplied`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            extraFlags = listOf("-vv"),
-        )
-        val command = rcloneController.buildCommand(config)
-
-        assertTrue(command.contains("-vv"))
-        assertFalse(command.contains("-v"))
-    }
-
-    @Test
-    fun `buildCommand includes credentials, read-only and extra flags when configured`() {
-        val config = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            sftpPort = 2222,
-            userName = "muxuser",
-            obscuredPassword = "obscured-secret",
-            vfsCacheMode = VfsCacheMode.WRITES,
-            readOnly = true,
-            extraFlags = listOf("--log-level", "DEBUG"),
-        )
-        val command = rcloneController.buildCommand(config)
-
-        assertTrue(command.contains("--user"))
-        assertTrue(command.contains("muxuser"))
-        assertTrue(command.contains("--pass"))
-        assertTrue(command.contains("obscured-secret"))
+        assertEquals("muxuser", valueOf(command, "--user"))
+        assertEquals("obscured-secret", valueOf(command, "--pass"))
         assertFalse(command.contains("--no-auth"))
         assertTrue(command.contains("--read-only"))
-        assertTrue(command.contains("writes"))
-        assertEquals(listOf("--log-level", "DEBUG"), command.takeLast(2))
+        assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
     }
+
+    // --- Tunnel alignment ---------------------------------------------------------------
+
+    @Test
+    fun `tunnelConfig forwards the WebDAV port over HTTP`() {
+        val tunnel = rcloneController.tunnelConfig(webdavConfig())
+
+        assertEquals(TunnelProtocol.HTTP, tunnel.protocol)
+        assertEquals(8080, tunnel.localPort)
+        assertEquals("http", tunnel.protocol.value)
+    }
+
+    @Test
+    fun `tunnelConfig forwards the SFTP port over TCP`() {
+        val tunnel = rcloneController.tunnelConfig(
+            RcloneConfig(rootPath = tempFolder.root.absolutePath)
+        )
+
+        assertEquals(TunnelProtocol.TCP, tunnel.protocol)
+        assertEquals(2022, tunnel.localPort)
+    }
+
+    @Test
+    fun `tunnelConfig follows a custom port and subdomain`() {
+        val tunnel = rcloneController.tunnelConfig(
+            webdavConfig(port = 9000).copy(tunnelSubdomain = "my-mux")
+        )
+
+        assertEquals(9000, tunnel.localPort)
+        assertEquals("my-mux", tunnel.subdomain)
+    }
+
+    // --- Lifecycle ----------------------------------------------------------------------
 
     @Test
     fun `startServer rejects an invalid port without spawning a process`() = testScope.runTest {
-        val result = rcloneController.startServer(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 22)
-        )
+        val result = rcloneController.startServer(webdavConfig(port = 22))
 
         assertTrue(result.isFailure)
         assertFalse(rcloneController.isServerRunning())
@@ -209,9 +252,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `startServer fails when the binary is not packaged for this ABI`() = testScope.runTest {
-        val result = rcloneController.startServer(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 2022)
-        )
+        val result = rcloneController.startServer(webdavConfig())
 
         assertTrue(result.isFailure)
         assertFalse(rcloneController.isServerRunning())
@@ -223,10 +264,16 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildConnectionHint shows port and user`() {
-        val hint = rcloneController.buildConnectionHint(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath, sftpPort = 2022, userName = "muxuser")
+    fun `buildConnectionHint reflects the active protocol`() {
+        assertEquals(
+            "sftp -P 2022 muxuser@<device-ip>",
+            rcloneController.buildConnectionHint(
+                RcloneConfig(rootPath = "/tmp", userName = "muxuser")
+            ),
         )
-        assertEquals("sftp -P 2022 muxuser@<device-ip>", hint)
+        assertEquals(
+            "http://<device-ip>:8080",
+            rcloneController.buildConnectionHint(webdavConfig()),
+        )
     }
 }

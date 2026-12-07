@@ -2,9 +2,11 @@ package com.example.mux.process
 
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
+import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.rclone.VfsCacheMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,43 +36,140 @@ class RcloneConfigManagerTest {
     }
 
     @Test
-    fun `default config serves the default root on port 2022`() {
+    fun `default config serves SFTP on port 2022`() {
         val config = configManager.loadConfig()
-        assertEquals(configManager.defaultRootDir.absolutePath, config.rootPath)
-        assertEquals(RcloneConfig.DEFAULT_SFTP_PORT, config.sftpPort)
+        assertEquals(ServerProtocol.SFTP, config.protocol)
+        assertEquals(ServerProtocol.SFTP.defaultPort, config.port)
         assertNull(config.userName)
-        assertNull(config.obscuredPassword)
+        assertNull(config.password)
         assertFalse(config.readOnly)
         assertEquals(VfsCacheMode.OFF, config.vfsCacheMode)
+        assertNull(config.tunnelSubdomain)
+    }
+
+    @Test
+    fun `default config falls back to app storage when shared storage is unreadable`() {
+        val config = RcloneConfigManager(tempFolder.root)
+            .defaultConfig()
+
+        // A JVM test host has no readable /storage/emulated/0/DCIM, so the fallback must kick in.
+        assertTrue(
+            "unreadable shared storage must fall back to the app-private root",
+            config.rootPath == configManager.defaultRootDir.absolutePath,
+        )
+    }
+
+    @Test
+    fun `resolveRootPath serves shared storage when the probe directory is readable`() {
+        val shared = tempFolder.newFolder("emulated")
+        val probe = File(shared, "DCIM")
+        probe.mkdirs()
+        File(probe, "photo.jpg").writeText("x")
+
+        val manager = RcloneConfigManager(tempFolder.newFolder("app-files"))
+        assertEquals(shared.absolutePath, manager.resolveRootPath(sharedRoot = shared))
+    }
+
+    @Test
+    fun `resolveRootPath falls back when shared storage exists but is empty to the app`() {
+        val shared = tempFolder.newFolder("locked-emulated")
+        File(shared, "DCIM").mkdirs()
+
+        val manager = RcloneConfigManager(tempFolder.newFolder("app-files-fallback"))
+        assertEquals(
+            manager.defaultRootDir.absolutePath,
+            manager.resolveRootPath(sharedRoot = shared),
+        )
     }
 
     @Test
     fun `saveConfig and loadConfig correctly roundtrip values`() {
         val original = RcloneConfig(
             rootPath = tempFolder.root.absolutePath,
-            sftpPort = 2222,
+            protocol = ServerProtocol.WEBDAV,
+            port = 8080,
             userName = "muxuser",
-            obscuredPassword = "obscured-secret",
+            password = "plain-secret",
             vfsCacheMode = VfsCacheMode.WRITES,
             readOnly = true,
+            tunnelSubdomain = "my-mux",
             extraFlags = listOf("--log-level", "DEBUG"),
         )
 
         configManager.saveConfig(original)
         val parsed = configManager.loadConfig()
 
-        assertEquals(2222, parsed.sftpPort)
+        assertEquals(ServerProtocol.WEBDAV, parsed.protocol)
+        assertEquals(8080, parsed.port)
         assertEquals("muxuser", parsed.userName)
-        assertEquals("obscured-secret", parsed.obscuredPassword)
+        assertEquals("plain-secret", parsed.password)
         assertEquals(VfsCacheMode.WRITES, parsed.vfsCacheMode)
         assertTrue(parsed.readOnly)
+        assertEquals("my-mux", parsed.tunnelSubdomain)
         assertEquals(listOf("--log-level", "DEBUG"), parsed.extraFlags)
+    }
+
+    @Test
+    fun `updateProtocol switches the port and drops the protocol-specific password`() {
+        configManager.saveConfig(
+            RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                protocol = ServerProtocol.SFTP,
+                port = 2022,
+                userName = "mux",
+                password = "obscured",
+            )
+        )
+
+        val updated = configManager.updateProtocol(ServerProtocol.WEBDAV)
+
+        assertEquals(ServerProtocol.WEBDAV, updated.protocol)
+        assertEquals(
+            "the port must follow the protocol or the tunnel forwards to a dead port",
+            ServerProtocol.WEBDAV.defaultPort,
+            updated.port,
+        )
+        assertNull("an SFTP-obscured password is invalid for WebDAV", updated.password)
+        assertEquals("mux", updated.userName)
+        assertEquals(ServerProtocol.WEBDAV, configManager.loadConfig().protocol)
+    }
+
+    @Test
+    fun `updateProtocol keeps a user-chosen port`() {
+        configManager.saveConfig(
+            RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                protocol = ServerProtocol.SFTP,
+                port = 9022,
+            )
+        )
+
+        val updated = configManager.updateProtocol(ServerProtocol.WEBDAV)
+
+        assertEquals(9022, updated.port)
     }
 
     @Test
     fun `updatePort modifies port in config file`() {
         configManager.updatePort(9999)
-        assertEquals(9999, configManager.loadConfig().sftpPort)
+        assertEquals(9999, configManager.loadConfig().port)
+    }
+
+    @Test
+    fun `legacy sftpPort key is still honoured`() {
+        val legacy = File(configManager.serverDir, "legacy.properties")
+        legacy.writeText("root=${tempFolder.root.absolutePath}\nsftpPort=2424\n")
+        configManager.saveConfig(
+            configManager.loadConfig().copy(rootPath = tempFolder.root.absolutePath, port = 2424)
+        )
+
+        // Re-write only the legacy key to simulate a config written by the previous version.
+        configManager.configFile.writeText(
+            "root=${tempFolder.root.absolutePath}\nsftpPort=2424\n"
+        )
+
+        assertEquals(2424, configManager.loadConfig().port)
+        assertNotEquals(0, configManager.loadConfig().port)
     }
 
     @Test
@@ -84,11 +183,11 @@ class RcloneConfigManagerTest {
     fun `updateCredentials stores and clears credentials`() {
         configManager.updateCredentials("alice", "obscured")
         assertEquals("alice", configManager.loadConfig().userName)
-        assertEquals("obscured", configManager.loadConfig().obscuredPassword)
+        assertEquals("obscured", configManager.loadConfig().password)
 
         configManager.updateCredentials("", "")
         assertNull(configManager.loadConfig().userName)
-        assertNull(configManager.loadConfig().obscuredPassword)
+        assertNull(configManager.loadConfig().password)
     }
 
     @Test
@@ -101,12 +200,21 @@ class RcloneConfigManagerTest {
     }
 
     @Test
+    fun `updateTunnelSubdomain persists and clears`() {
+        configManager.updateTunnelSubdomain("my-mux")
+        assertEquals("my-mux", configManager.loadConfig().tunnelSubdomain)
+
+        configManager.updateTunnelSubdomain(" ")
+        assertNull(configManager.loadConfig().tunnelSubdomain)
+    }
+
+    @Test
     fun `validateConfig rejects privileged or out of range ports`() {
         val base = configManager.loadConfig()
 
         assertTrue(configManager.validateConfig(base))
-        assertFalse(configManager.validateConfig(base.copy(sftpPort = 22)))
-        assertFalse(configManager.validateConfig(base.copy(sftpPort = 70000)))
+        assertFalse(configManager.validateConfig(base.copy(port = 22)))
+        assertFalse(configManager.validateConfig(base.copy(port = 70000)))
         assertFalse(configManager.validateConfig(base.copy(rootPath = "")))
     }
 }

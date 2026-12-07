@@ -9,20 +9,33 @@ import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
+import com.example.mux.process.rclone.ClientConnectionDetails
+import com.example.mux.process.rclone.ClientConnectionHelper
+import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
+import com.example.mux.process.rclone.ServerCredentialsGenerator
+import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.repository.ProcessLogRepository
-import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunaProcessController
+import com.example.mux.process.tuna.TunaPublicUrl
+import com.example.mux.service.LocalAddressResolver
 import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.service.ServerHost
 import com.example.mux.service.ServiceBackedServerHost
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class LogSourceFilter { ALL, STDOUT, STDERR }
 enum class LogTagFilter { ALL, RCLONE, TUNA }
@@ -30,33 +43,57 @@ enum class LogTagFilter { ALL, RCLONE, TUNA }
 data class DashboardUiState(
     val rcloneStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
     val tunaStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
+    val config: RcloneConfig? = null,
+    val localHost: String? = null,
+    val tunaEndpoint: TunaPublicUrl? = null,
+    val connections: List<ClientConnectionDetails> = emptyList(),
     val sourceFilter: LogSourceFilter = LogSourceFilter.ALL,
     val tagFilter: LogTagFilter = LogTagFilter.ALL,
     val isAutoScrollEnabled: Boolean = true,
     val statusMessage: String? = null,
     /** `true` when the OS revoked the foreground state; the server must be restarted. */
     val isRestartRequired: Boolean = false,
-)
+) {
+    val activeProtocol: ServerProtocol get() = config?.protocol ?: ServerProtocol.SFTP
+    val isRunning: Boolean get() = rcloneStatus.isRunning
+}
 
 class DashboardViewModel(
     private val nativeProcessManager: NativeProcessManager,
     private val rcloneProcessController: RcloneProcessController,
     private val tunaProcessController: TunaProcessController,
+    private val configManager: RcloneConfigManager,
     private val processLogRepository: ProcessLogRepository,
     private val serverHost: ServerHost,
     private val isLocalNetworkGranted: () -> Boolean = { true },
+    private val resolveLocalHost: () -> String? = { null },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _sourceFilter = MutableStateFlow(LogSourceFilter.ALL)
     private val _tagFilter = MutableStateFlow(LogTagFilter.ALL)
     private val _isAutoScrollEnabled = MutableStateFlow(true)
     private val _statusMessage = MutableStateFlow<String?>(null)
+    private val _config = MutableStateFlow<RcloneConfig?>(null)
+    private val _localHost = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            _config.value = withContext(ioDispatcher) { configManager.loadConfig() }
+        }
+        refreshLocalHost()
+    }
 
     private data class Filters(
         val source: LogSourceFilter,
         val tag: LogTagFilter,
         val autoScroll: Boolean,
         val message: String?,
+    )
+
+    private data class ServerStatuses(
+        val rclone: ProcessStatus,
+        val tuna: ProcessStatus,
     )
 
     private val filtersFlow = combine(
@@ -66,25 +103,66 @@ class DashboardViewModel(
         _statusMessage,
     ) { source, tag, autoScroll, message -> Filters(source, tag, autoScroll, message) }
 
+    private val statusesFlow: Flow<ServerStatuses> = nativeProcessManager.processStatuses
+        .map { statuses ->
+            ServerStatuses(
+                rclone = statuses[ProcessTag.RCLONE]
+                    ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
+                tuna = statuses[ProcessTag.TUNA]
+                    ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
+            )
+        }
+
+    private val tunaEndpointFlow: Flow<TunaPublicUrl?> = processLogRepository.logs
+        .map { logs -> TunaPublicUrl.fromLogs(logs.asSequence().filter { it.processTag == ProcessTag.TUNA }.map { it.message }) }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<DashboardUiState> = combine(
-        nativeProcessManager.processStatuses,
+        statusesFlow,
         serverHost.restartRequired,
         filtersFlow,
-    ) { statuses, restartRequired, filters ->
-        DashboardUiState(
-            rcloneStatus = statuses[ProcessTag.RCLONE] ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
-            tunaStatus = statuses[ProcessTag.TUNA] ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
-            sourceFilter = filters.source,
-            tagFilter = filters.tag,
-            isAutoScrollEnabled = filters.autoScroll,
-            statusMessage = filters.message,
-            isRestartRequired = restartRequired,
-        )
+        _config,
+        _localHost,
+    ) { statuses, restartRequired, filters, config, localHost ->
+        StatusSnapshot(statuses, restartRequired, filters, config, localHost)
+    }.combine(tunaEndpointFlow) { snapshot, announcedEndpoint ->
+        snapshot.toUiState(announcedEndpoint)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = DashboardUiState(),
     )
+
+    private data class StatusSnapshot(
+        val statuses: ServerStatuses,
+        val restartRequired: Boolean,
+        val filters: Filters,
+        val config: RcloneConfig?,
+        val localHost: String?,
+    ) {
+        fun toUiState(announcedEndpoint: TunaPublicUrl?): DashboardUiState {
+            val tunaEndpoint = announcedEndpoint?.takeIf { statuses.tuna.isRunning }
+
+            return DashboardUiState(
+                rcloneStatus = statuses.rclone,
+                tunaStatus = statuses.tuna,
+                config = config,
+                localHost = localHost,
+                tunaEndpoint = tunaEndpoint,
+                connections = config?.let { resolved ->
+                    listOfNotNull(
+                        ClientConnectionHelper.forLocal(resolved, localHost),
+                        ClientConnectionHelper.forTuna(resolved, tunaEndpoint),
+                    )
+                }.orEmpty(),
+                sourceFilter = filters.source,
+                tagFilter = filters.tag,
+                isAutoScrollEnabled = filters.autoScroll,
+                statusMessage = filters.message,
+                isRestartRequired = restartRequired,
+            )
+        }
+    }
 
     val filteredLogs: StateFlow<List<ProcessLogEntry>> = combine(
         processLogRepository.logs,
@@ -110,30 +188,88 @@ class DashboardViewModel(
         initialValue = emptyList(),
     )
 
+    /**
+     * Switches between SFTP and WebDAV.
+     *
+     * Both protocols share one port and one binary, so a live server is restarted with the new
+     * argv instead of being left running against the old one.
+     */
+    fun selectProtocol(protocol: ServerProtocol) {
+        viewModelScope.launch {
+            val wasRunning = rcloneProcessController.isServerRunning()
+            if (wasRunning) {
+                rcloneProcessController.stopServer()
+                serverHost.stop(ProcessTag.RCLONE)
+            }
+
+            val updated = withContext(ioDispatcher) { configManager.updateProtocol(protocol) }
+            _config.value = updated
+            _statusMessage.value = if (wasRunning) {
+                "Server stopped: ${protocol.label} needs a restart."
+            } else {
+                "Switched to ${protocol.label} on port ${updated.port}."
+            }
+        }
+    }
+
+    /** Regenerates Basic-Auth credentials and persists them in the protocol's encoding. */
+    fun generateCredentials() {
+        viewModelScope.launch {
+            val base = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
+            val credentials = ServerCredentialsGenerator.generate()
+            val updated = credentials.applyTo(base)
+            withContext(ioDispatcher) { configManager.saveConfig(updated) }
+            _config.value = updated
+
+            // A password only takes effect when the server is restarted.
+            if (rcloneProcessController.isServerRunning()) {
+                restartServer(updated)
+            } else {
+                _statusMessage.value = "Credentials generated for ${updated.protocol.label}."
+            }
+        }
+    }
+
+    fun updatePassThroughCredentials() {
+        viewModelScope.launch {
+            val base = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
+            val updated = base.copy(userName = null, password = null)
+            withContext(ioDispatcher) { configManager.saveConfig(updated) }
+            _config.value = updated
+            if (rcloneProcessController.isServerRunning()) {
+                restartServer(updated)
+            } else {
+                _statusMessage.value = "Passwordless mode enabled."
+            }
+        }
+    }
+
     fun startRclone() {
         viewModelScope.launch {
             if (!isLocalNetworkGranted()) {
                 processLogRepository.addLog(
                     ProcessTag.RCLONE,
                     LogSource.STDERR,
-                    "[SYSTEM] Refusing to start SFTP server: local network access is denied, so " +
-                        "inbound connections would be silently dropped by the platform. " +
-                        "Grant the 'Nearby devices' permission and retry.",
+                    "[SYSTEM] Refusing to start the ${activeProtocol().label} server: local network " +
+                        "access is denied, so inbound connections would be silently dropped by the " +
+                        "platform. Grant the 'Nearby devices' permission and retry.",
                 )
                 _statusMessage.value = LOCAL_NETWORK_DENIED_MESSAGE
                 return@launch
             }
 
+            val config = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
             serverHost.start(ProcessTag.RCLONE)
             serverHost.clearRestartRequired()
-            val result = rcloneProcessController.startServer()
+            val result = rcloneProcessController.startServer(config)
             _statusMessage.value = result.fold(
-                onSuccess = { "SFTP server started." },
+                onSuccess = { "${config.protocol.label} server started on port ${config.port}." },
                 onFailure = {
                     serverHost.stop(ProcessTag.RCLONE)
-                    "Failed to start SFTP server: ${it.message}"
+                    "Failed to start ${config.protocol.label} server: ${it.message}"
                 },
             )
+            refreshLocalHost()
         }
     }
 
@@ -141,17 +277,20 @@ class DashboardViewModel(
         viewModelScope.launch {
             val success = rcloneProcessController.stopServer()
             serverHost.stop(ProcessTag.RCLONE)
-            _statusMessage.value = if (success) "SFTP server stopped." else "Failed to stop SFTP server"
+            _statusMessage.value = if (success) "Server stopped." else "Failed to stop server"
         }
     }
 
-    fun startTuna(config: TunaConfig = TunaConfig()) {
+    fun startTuna() {
         viewModelScope.launch {
+            val config = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
             serverHost.start(ProcessTag.TUNA)
             serverHost.clearRestartRequired()
-            val result = tunaProcessController.startTunnel(config)
+            val result = tunaProcessController.startTunnel(rcloneProcessController.tunnelConfig(config))
             _statusMessage.value = result.fold(
-                onSuccess = { "Tuna tunnel started." },
+                onSuccess = {
+                    "Tuna tunnel started: ${config.protocol.tunnelProtocol.value} ${config.port}."
+                },
                 onFailure = {
                     serverHost.stop(ProcessTag.TUNA)
                     "Failed to start Tuna tunnel: ${it.message}"
@@ -165,6 +304,12 @@ class DashboardViewModel(
             val success = tunaProcessController.stopTunnel()
             serverHost.stop(ProcessTag.TUNA)
             _statusMessage.value = if (success) "Tuna tunnel stopped." else "Failed to stop Tuna tunnel"
+        }
+    }
+
+    fun refreshLocalHost() {
+        viewModelScope.launch {
+            _localHost.value = withContext(ioDispatcher) { resolveLocalHost() }
         }
     }
 
@@ -194,9 +339,25 @@ class DashboardViewModel(
         }
     }
 
+    private fun activeProtocol(): ServerProtocol =
+        _config.value?.protocol ?: ServerProtocol.SFTP
+
+    private suspend fun restartServer(config: RcloneConfig) {
+        rcloneProcessController.stopServer()
+        serverHost.start(ProcessTag.RCLONE)
+        val result = rcloneProcessController.startServer(config)
+        _statusMessage.value = result.fold(
+            onSuccess = { "Restarted ${config.protocol.label} with the new credentials." },
+            onFailure = {
+                serverHost.stop(ProcessTag.RCLONE)
+                "Failed to restart server: ${it.message}"
+            },
+        )
+    }
+
     companion object {
         internal const val LOCAL_NETWORK_DENIED_MESSAGE =
-            "Cannot start the SFTP server: local network access is denied. On Android 17+ this " +
+            "Cannot start the file server: local network access is denied. On Android 17+ this " +
                 "permission is required to accept incoming connections — without it, clients " +
                 "hang on 'Connecting…' instead of connecting. Grant 'Nearby devices' for Mux in " +
                 "system settings."
@@ -211,9 +372,11 @@ class DashboardViewModel(
                 nativeProcessManager = app.nativeProcessManager,
                 rcloneProcessController = app.rcloneProcessController,
                 tunaProcessController = app.tunaProcessController,
+                configManager = app.rcloneConfigManager,
                 processLogRepository = app.processLogRepository,
                 serverHost = ServiceBackedServerHost(app),
                 isLocalNetworkGranted = { LocalNetworkAccess.isGranted(app) },
+                resolveLocalHost = { LocalAddressResolver.resolve(app) },
             ) as T
         }
     }

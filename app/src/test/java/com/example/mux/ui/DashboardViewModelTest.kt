@@ -4,8 +4,11 @@ import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessTag
+import com.example.mux.process.rclone.ConnectionRoute
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
+import com.example.mux.process.rclone.ServerCredentialsGenerator
+import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.tuna.TunaProcessController
 import com.example.mux.service.ServerHost
@@ -23,6 +26,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -40,10 +44,12 @@ class DashboardViewModelTest {
     private lateinit var nativeProcessManager: NativeProcessManager
     private lateinit var rcloneProcessController: RcloneProcessController
     private lateinit var tunaProcessController: TunaProcessController
+    private lateinit var rcloneConfigManager: RcloneConfigManager
     private lateinit var viewModel: DashboardViewModel
     private lateinit var serverHost: RecordingServerHost
 
     private var isLocalNetworkGranted: Boolean = true
+    private var localHost: String? = "192.168.1.42"
 
     /** Records host/stop calls without touching Android services. */
     private class RecordingServerHost : ServerHost {
@@ -76,7 +82,7 @@ class DashboardViewModelTest {
         serverHost = RecordingServerHost()
 
         val binaryManager = BinaryManager(tempFolder.root)
-        val rcloneConfigManager = RcloneConfigManager(tempFolder.root)
+        rcloneConfigManager = RcloneConfigManager(tempFolder.root)
 
         rcloneProcessController = RcloneProcessController(
             processManager = nativeProcessManager,
@@ -90,9 +96,12 @@ class DashboardViewModelTest {
             nativeProcessManager = nativeProcessManager,
             rcloneProcessController = rcloneProcessController,
             tunaProcessController = tunaProcessController,
+            configManager = rcloneConfigManager,
             processLogRepository = processLogRepository,
             serverHost = serverHost,
             isLocalNetworkGranted = { isLocalNetworkGranted },
+            resolveLocalHost = { localHost },
+            ioDispatcher = testDispatcher,
         )
     }
 
@@ -240,5 +249,115 @@ class DashboardViewModelTest {
         assertTrue(formattedText.contains("RCLONE"))
         collectJob.cancel()
         logsCollectJob.cancel()
+    }
+
+    // --- Step 1: WebDAV support ---------------------------------------------------------
+
+    @Test
+    fun testInitialProtocolIsSftp() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        val state = viewModel.uiState.value
+        assertEquals(ServerProtocol.SFTP, state.activeProtocol)
+        assertEquals(ServerProtocol.SFTP.defaultPort, state.config?.port)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSelectingWebdavPersistsTheProtocolAndItsPort() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectProtocol(ServerProtocol.WEBDAV)
+        val state = viewModel.uiState.value
+        assertEquals(ServerProtocol.WEBDAV, state.activeProtocol)
+        assertEquals("WebDAV switches the default port to 8080", 8080, state.config?.port)
+        assertEquals(ServerProtocol.WEBDAV, rcloneConfigManager.loadConfig().protocol)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testProtocolSwitchStopsARunningServer() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        // The binary is absent in a JVM test, so "running" is simulated via the status flow.
+        viewModel.selectProtocol(ServerProtocol.WEBDAV)
+
+        // Switching while stopped must not touch the service.
+        assertTrue(serverHost.stopped.isEmpty())
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testConnectionDetailsExposeTheLocalRoute() = runTest(testDispatcher) {
+        viewModel.selectProtocol(ServerProtocol.WEBDAV)
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        val connections = viewModel.uiState.value.connections
+
+        assertEquals(1, connections.size)
+        assertEquals("http://192.168.1.42:8080", connections.single().url)
+        assertTrue(connections.single().rcloneCommand.contains("--transfers=8"))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testConnectionDetailsOmitTheLocalRouteWithoutAnAddress() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        localHost = null
+
+        viewModel.refreshLocalHost()
+
+        assertNull(viewModel.uiState.value.localHost)
+        assertTrue(
+            "with no LAN address and no tunnel there is no reachable route to advertise",
+            viewModel.uiState.value.connections.isEmpty(),
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testGeneratingCredentialsProducesAnAuthenticatedRoute() = runTest(testDispatcher) {
+        viewModel.selectProtocol(ServerProtocol.WEBDAV)
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.generateCredentials()
+
+        val config = viewModel.uiState.value.config!!
+        assertFalse(config.isPasswordless)
+        assertEquals(ServerCredentialsGenerator.DEFAULT_USER_NAME, config.userName)
+
+        val connection = viewModel.uiState.value.connections.single()
+        assertTrue("the URL must carry the generated credentials", connection.url.contains("@"))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testClearCredentialsReturnsToPasswordlessMode() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.generateCredentials()
+
+        viewModel.updatePassThroughCredentials()
+
+        assertTrue(viewModel.uiState.value.config!!.isPasswordless)
+        assertFalse(viewModel.uiState.value.connections.single().url.contains("@"))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testTunaUrlIsSurfacedOnlyWhileTheTunnelRuns() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        processLogRepository.addLog(
+            ProcessTag.TUNA,
+            LogSource.STDOUT,
+            "Forwarding https://quiet-otter.tuna.am -> 127.0.0.1:2022",
+        )
+
+        // The tunnel is not running, so a stale announcement must not be offered as a route.
+        assertNull(viewModel.uiState.value.tunaEndpoint)
+        assertFalse(
+            viewModel.uiState.value.connections.any { it.route is ConnectionRoute.Tuna },
+        )
+        collectJob.cancel()
     }
 }

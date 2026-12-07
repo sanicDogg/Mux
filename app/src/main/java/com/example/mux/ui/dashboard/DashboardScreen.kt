@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +40,10 @@ import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
-import com.example.mux.process.tuna.TunaConfig
+import com.example.mux.process.rclone.ClientConnectionDetails
+import com.example.mux.process.rclone.ClientConnectionHelper
+import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.ui.components.ProcessStatusCard
 import com.example.mux.ui.theme.MuxTheme
@@ -73,6 +79,8 @@ fun DashboardScreen(
     DashboardContent(
         rcloneStatus = state.rcloneStatus,
         tunaStatus = state.tunaStatus,
+        config = state.config,
+        connections = state.connections,
         isRestartRequired = state.isRestartRequired,
         isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
         logs = logs,
@@ -81,8 +89,11 @@ fun DashboardScreen(
         isAutoScrollEnabled = state.isAutoScrollEnabled,
         onStartRclone = { viewModel.startRclone() },
         onStopRclone = { viewModel.stopRclone() },
-        onStartTuna = { viewModel.startTuna(TunaConfig()) },
+        onStartTuna = { viewModel.startTuna() },
         onStopTuna = { viewModel.stopTuna() },
+        onProtocolSelected = { viewModel.selectProtocol(it) },
+        onGenerateCredentials = { viewModel.generateCredentials() },
+        onClearCredentials = { viewModel.updatePassThroughCredentials() },
         onSourceFilterSelected = { viewModel.setSourceFilter(it) },
         onTagFilterSelected = { viewModel.setTagFilter(it) },
         onToggleAutoScroll = { viewModel.toggleAutoScroll() },
@@ -103,6 +114,8 @@ fun DashboardScreen(
 fun DashboardContent(
     rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
+    config: RcloneConfig? = null,
+    connections: List<ClientConnectionDetails> = emptyList(),
     isRestartRequired: Boolean = false,
     isLocalNetworkDenied: Boolean = false,
     logs: List<ProcessLogEntry>,
@@ -113,6 +126,9 @@ fun DashboardContent(
     onStopRclone: () -> Unit,
     onStartTuna: () -> Unit,
     onStopTuna: () -> Unit,
+    onProtocolSelected: (ServerProtocol) -> Unit = {},
+    onGenerateCredentials: () -> Unit = {},
+    onClearCredentials: () -> Unit = {},
     onSourceFilterSelected: (LogSourceFilter) -> Unit,
     onTagFilterSelected: (LogTagFilter) -> Unit,
     onToggleAutoScroll: () -> Unit,
@@ -125,9 +141,11 @@ fun DashboardContent(
     val spacing = MaterialTheme.spacing
     // The dashboard is constrained to the available screen height: status cards
     // take their intrinsic size and the console card fills the remaining space.
+    val scrollState = rememberScrollState()
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
@@ -141,12 +159,33 @@ fun DashboardContent(
 
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
         val useTwoColumns = windowSizeClass.isWidthAtLeastBreakpoint(600)
+        val protocol = config?.protocol ?: ServerProtocol.SFTP
+
+        val serverSubtitle = if (config == null) {
+            stringResource(R.string.dashboard_file_server_subtitle_stopped)
+        } else {
+            stringResource(
+                R.string.dashboard_file_server_subtitle_running,
+                protocol.backend,
+                config.port,
+            )
+        }
+        val tunaSubtitle = if (config == null) {
+            stringResource(R.string.dashboard_tuna_subtitle_stopped)
+        } else {
+            stringResource(
+                R.string.dashboard_tuna_subtitle_running,
+                protocol.tunnelProtocol.value,
+                config.port,
+            )
+        }
+
         if (useTwoColumns) {
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.sectionGap)) {
                 ProcessStatusCard(
-                    title = stringResource(R.string.dashboard_sftp_title),
+                    title = stringResource(R.string.dashboard_file_server_title),
                     status = rcloneStatus,
-                    subtitle = stringResource(R.string.dashboard_sftp_subtitle),
+                    subtitle = serverSubtitle,
                     onStartClick = onStartRclone,
                     onStopClick = onStopRclone,
                     modifier = Modifier.weight(1f)
@@ -154,7 +193,7 @@ fun DashboardContent(
                 ProcessStatusCard(
                     title = stringResource(R.string.dashboard_tuna_title),
                     status = tunaStatus,
-                    subtitle = stringResource(R.string.dashboard_tuna_subtitle),
+                    subtitle = tunaSubtitle,
                     onStartClick = onStartTuna,
                     onStopClick = onStopTuna,
                     modifier = Modifier.weight(1f)
@@ -163,20 +202,34 @@ fun DashboardContent(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.itemGap)) {
                 ProcessStatusCard(
-                    title = stringResource(R.string.dashboard_sftp_title),
+                    title = stringResource(R.string.dashboard_file_server_title),
                     status = rcloneStatus,
-                    subtitle = stringResource(R.string.dashboard_sftp_subtitle),
+                    subtitle = serverSubtitle,
                     onStartClick = onStartRclone,
                     onStopClick = onStopRclone
                 )
                 ProcessStatusCard(
                     title = stringResource(R.string.dashboard_tuna_title),
                     status = tunaStatus,
-                    subtitle = stringResource(R.string.dashboard_tuna_subtitle),
+                    subtitle = tunaSubtitle,
                     onStartClick = onStartTuna,
                     onStopClick = onStopTuna
                 )
             }
+        }
+
+        if (config != null) {
+            ServerSetupCard(
+                config = config,
+                isServerRunning = rcloneStatus.isRunning,
+                onProtocolSelected = onProtocolSelected,
+                onGenerateCredentials = onGenerateCredentials,
+                onClearCredentials = onClearCredentials,
+            )
+        }
+
+        if (connections.isNotEmpty()) {
+            ConnectionCard(connections = connections)
         }
 
         ConsoleLogCard(
@@ -190,12 +243,9 @@ fun DashboardContent(
             onClearLogs = onClearLogs,
             onCopyLogs = onCopyLogs,
             onOpenInspector = onOpenTerminalInspector,
-            // Bottom clearance for the floating bar is taken from the card, which is the
-            // bottom-most element here. The card ends above the bar instead of being
-            // drawn underneath it, and the root layout is never clipped.
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .height(CONSOLE_HEIGHT)
                 .padding(bottom = bottomInset)
         )
     }
@@ -265,6 +315,8 @@ private fun RestartRequiredBanner(onRestart: () -> Unit) {
     }
 }
 
+private val CONSOLE_HEIGHT = 360.dp
+
 private fun dashboardPreviewLogs(): List<ProcessLogEntry> = listOf(
     ProcessLogEntry(
         id = 1L,
@@ -297,6 +349,16 @@ private fun DashboardScreenPreview() {
         DashboardContent(
             rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
             tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
+            config = RcloneConfig(
+                rootPath = "/storage/emulated/0",
+                protocol = ServerProtocol.WEBDAV,
+            ),
+            connections = listOfNotNull(
+                ClientConnectionHelper.forLocal(
+                    RcloneConfig(rootPath = "/storage/emulated/0", protocol = ServerProtocol.WEBDAV),
+                    "192.168.1.42",
+                )
+            ),
             logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,
             tagFilter = LogTagFilter.ALL,

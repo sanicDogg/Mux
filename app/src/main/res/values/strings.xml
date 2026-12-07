@@ -98,10 +98,31 @@
     <string name="device_state_send_failed">Device state send failed: %1$s</string>
 
     <!-- Dashboard: process cards -->
-    <string name="dashboard_sftp_title">SFTP Server</string>
-    <string name="dashboard_sftp_subtitle">rclone serve sftp • Port 2022</string>
+    <string name="dashboard_file_server_title">File Server</string>
+    <string name="dashboard_file_server_subtitle_running">rclone serve %1$s • Port %2$d</string>
+    <string name="dashboard_file_server_subtitle_stopped">Choose a protocol, then start</string>
     <string name="dashboard_tuna_title">Tuna Tunnel</string>
-    <string name="dashboard_tuna_subtitle">HTTP Tunnel • 127.0.0.1:8080</string>
+    <string name="dashboard_tuna_subtitle_running">%1$s tunnel • 127.0.0.1:%2$d</string>
+    <string name="dashboard_tuna_subtitle_stopped">Follows the active protocol</string>
+
+    <!-- Dashboard: protocol picker + credentials -->
+    <string name="protocol_label">Protocol</string>
+    <string name="protocol_webdav_desc">Fastest for large transfers — Finder ⌘K, Explorer, browsers, rclone.</string>
+    <string name="protocol_sftp_desc">Classic SFTP — WinSCP, sshfs, rclone mount.</string>
+    <string name="credentials_generate">Generate password</string>
+    <string name="credentials_clear">Passwordless</string>
+    <string name="credentials_none">No authentication — use only on a trusted local Wi-Fi.</string>
+    <string name="credentials_user_format">User: %1$s</string>
+
+    <!-- Dashboard: client connection helper -->
+    <string name="connection_title">Connect from your computer</string>
+    <string name="connection_empty">Start the server to get a connection URL.</string>
+    <string name="connection_url_label">URL</string>
+    <string name="connection_rclone_label">rclone command</string>
+    <string name="connection_copy">Copy</string>
+    <string name="connection_copied">Copied to clipboard</string>
+    <string name="connection_clipboard_label">Mux connection details</string>
+
     <string name="process_status_running">RUNNING</string>
     <string name="process_status_stopped">STOPPED</string>
     <string name="process_status_error">ERROR (Exit: %1$d)</string>

@@ -5,15 +5,12 @@ import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.repository.ProcessLogRepository
+import com.example.mux.process.tuna.TunaConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import java.io.File
 
-/**
- * Runs `rclone serve sftp` as a managed child process, exposing [RcloneConfig.rootPath]
- * to any SFTP client (Finder, WinSCP, sshfs, rclone mount, ...).
- */
 class RcloneProcessController(
     private val processManager: NativeProcessManager,
     private val binaryManager: BinaryManager,
@@ -23,37 +20,37 @@ class RcloneProcessController(
     /** The packaged executable, or `null` when it is not shipped for this ABI. */
     val rcloneBinary: File? get() = binaryManager.findBinary(BINARY_NAME)
 
+    /**
+     * Builds the full argv for `rclone serve <protocol>`.
+     *
+     * Emitted flags are limited to what the *selected backend* actually defines: rclone aborts
+     * with `unknown flag` before binding the port, so a flag borrowed from another subcommand is
+     * a hard startup failure rather than a no-op.
+     */
     fun buildCommand(config: RcloneConfig = configManager.loadConfig()): List<String> {
         val executable = rcloneBinary?.absolutePath ?: BINARY_NAME
-
-        val userName = config.userName?.takeIf { it.isNotBlank() }
-        val obscuredPassword = config.obscuredPassword?.takeIf { it.isNotBlank() }
+        val protocol = config.protocol
         val extraFlags = config.extraFlags
 
         return buildList {
             add(executable)
             add(SERVE_COMMAND)
-            add(SERVE_BACKEND)
+            add(protocol.backend)
             add(config.rootPath)
 
-            add("--addr")
-            add(":${config.sftpPort}")
+            add(ADDR_FLAG)
+            add(":${config.port}")
 
-            // rclone only accepts obscured passwords via --pass, so auth flags are
-            // emitted only when the user configured a credential pair.
-            userName?.let { user ->
-                add("--user")
-                add(user)
-            }
-            obscuredPassword?.let { password ->
-                add("--pass")
+            val userName = config.userName?.takeIf { it.isNotBlank() }
+            val password = config.password?.takeIf { it.isNotBlank() }
+            if (userName != null && password != null) {
+                add(USER_FLAG)
+                add(userName)
+                add(PASS_FLAG)
                 add(password)
-            }
-
-            if (userName == null &&
-                obscuredPassword == null &&
-                !hasNoAuth(extraFlags) &&
-                !hasAuthorizedKeys(extraFlags)
+            } else if (protocol == ServerProtocol.SFTP &&
+                !hasFlag(NO_AUTH_FLAG, extraFlags) &&
+                !hasFlag(AUTHORIZED_KEYS_FLAG, extraFlags)
             ) {
                 add(NO_AUTH_FLAG)
             }
@@ -62,26 +59,46 @@ class RcloneProcessController(
                 add(VERBOSE_FLAG)
             }
 
-            add("--vfs-cache-mode")
+            add(VFS_CACHE_MODE_FLAG)
             add(config.vfsCacheMode.value)
 
-            add("--cache-dir")
+            add(CACHE_DIR_FLAG)
             add(configManager.vfsCacheDir.absolutePath)
 
-            add("--no-modtime")
+            // Skips a stat+modtime round-trip per file. Trade-off: clients see an upload time
+            // rather than the original mtime, which is exactly what fast bulk transfers want.
+            add(NO_MODTIME_FLAG)
+
+            if (protocol == ServerProtocol.WEBDAV && !hasFlag(BUFFER_SIZE_FLAG, extraFlags)) {
+                // Larger transfer buffers mean fewer read/write syscalls per gigabyte.
+                add(BUFFER_SIZE_FLAG)
+                add(DEFAULT_BUFFER_SIZE)
+            }
 
             if (config.readOnly) {
-                add("--read-only")
+                add(READ_ONLY_FLAG)
             }
 
             addAll(extraFlags)
         }
     }
 
+    /**
+     * The Tuna tunnel that actually reaches this server.
+     *
+     * Port *and* mode are derived from the protocol, so the tunnel can never forward to a
+     * different port than the server bound: `http 8080` for WebDAV, `tcp 2022` for SFTP.
+     */
+    fun tunnelConfig(config: RcloneConfig = configManager.loadConfig()): TunaConfig = TunaConfig(
+        localPort = config.port,
+        protocol = config.protocol.tunnelProtocol,
+        subdomain = config.tunnelSubdomain,
+    )
+
     suspend fun startServer(config: RcloneConfig = configManager.loadConfig()): Result<ProcessStatus> {
         if (!configManager.validateConfig(config)) {
             return Result.failure(
-                IllegalArgumentException("Invalid rclone config: port ${config.sftpPort}, root ${config.rootPath}")
+                IllegalArgumentException("Invalid rclone config: port ${config.port}, root ${config.rootPath}")
             )
         }
 
@@ -104,17 +121,15 @@ class RcloneProcessController(
         .filter { it.processTag == ProcessTag.RCLONE }
         .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
 
-    /** e.g. `sftp -P 2022 user@<device-ip>` — handy for the dashboard subtitle. */
-    fun buildConnectionHint(config: RcloneConfig = configManager.loadConfig()): String {
-        val user = config.userName ?: "Anonymous"
-        return "sftp -P ${config.sftpPort} $user@<device-ip>"
-    }
+    /** One-line hint for the dashboard subtitle, e.g. `sftp -P 2022 user@<device-ip>`. */
+    fun buildConnectionHint(config: RcloneConfig = configManager.loadConfig()): String =
+        when (config.protocol) {
+            ServerProtocol.SFTP -> "sftp -P ${config.port} ${config.userName ?: "Anonymous"}@<device-ip>"
+            ServerProtocol.WEBDAV -> "http://<device-ip>:${config.port}"
+        }
 
-    private fun hasNoAuth(flags: List<String>): Boolean =
-        flags.any { it == NO_AUTH_FLAG || it.startsWith("$NO_AUTH_FLAG=") }
-
-    private fun hasAuthorizedKeys(flags: List<String>): Boolean =
-        flags.any { it == AUTHORIZED_KEYS_FLAG || it.startsWith("$AUTHORIZED_KEYS_FLAG=") }
+    private fun hasFlag(flag: String, flags: List<String>): Boolean =
+        flags.any { it == flag || it.startsWith("$flag=") }
 
     private fun hasLogLevel(flags: List<String>): Boolean =
         flags.any { SHORT_VERBOSE.matches(it) || it == LOG_LEVEL_FLAG || it.startsWith("$LOG_LEVEL_FLAG=") }
@@ -122,11 +137,21 @@ class RcloneProcessController(
     companion object {
         private const val BINARY_NAME = "rclone"
         private const val SERVE_COMMAND = "serve"
-        private const val SERVE_BACKEND = "sftp"
+
+        private const val ADDR_FLAG = "--addr"
+        private const val USER_FLAG = "--user"
+        private const val PASS_FLAG = "--pass"
         private const val NO_AUTH_FLAG = "--no-auth"
         private const val AUTHORIZED_KEYS_FLAG = "--authorized-keys"
         private const val LOG_LEVEL_FLAG = "--log-level"
         private const val VERBOSE_FLAG = "-v"
+        private const val VFS_CACHE_MODE_FLAG = "--vfs-cache-mode"
+        private const val CACHE_DIR_FLAG = "--cache-dir"
+        private const val NO_MODTIME_FLAG = "--no-modtime"
+        private const val BUFFER_SIZE_FLAG = "--buffer-size"
+        private const val READ_ONLY_FLAG = "--read-only"
+
+        const val DEFAULT_BUFFER_SIZE = "64M"
 
         /** Matches `-v`, `-vv`, `-vvv`, ... but not `--verbose`. */
         private val SHORT_VERBOSE = Regex("-v+")
