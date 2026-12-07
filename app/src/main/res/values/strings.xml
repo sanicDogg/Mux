@@ -152,6 +152,12 @@
     <string name="local_network_denied_title">Local Network Access Denied</string>
     <string name="local_network_denied_body">The SFTP server can run, but Android drops incoming connections on the local network until this app is granted the Nearby devices permission. Grant it in Settings \u2192 Apps \u2192 Mux \u2192 Permissions.</string>
 
+    <!-- Dashboard: all-files access banner -->
+    <string name="storage_access_banner_title">Shared Storage Not Accessible</string>
+    <string name="storage_access_banner_body">The server is running, but it is serving the app-private folder instead of /storage/emulated/0, so downloads, photos and music are missing. Grant “All files access” to expose the real storage.</string>
+    <string name="storage_access_banner_serving">Serving: %1$s</string>
+    <string name="storage_access_banner_action">Grant All Files Access</string>
+
     <!-- Permission banner -->
     <string name="permission_banner_title">Notification Listener Access Required</string>
     <string name="permission_banner_body">Grant notification listener permission in system settings to enable notification interception and forwarding.</string>

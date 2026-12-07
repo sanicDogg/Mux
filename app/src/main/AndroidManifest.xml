@@ -14,6 +14,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- Serves /storage/emulated/0 over WebDAV/SFTP instead of the app-private fallback.
+         Only meaningful on Android 11+, where it is the sole way to reach sibling app
+         directories; the legacy pair covers Android 10 and below. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />

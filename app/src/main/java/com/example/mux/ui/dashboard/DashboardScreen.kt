@@ -45,6 +45,7 @@ import com.example.mux.process.rclone.ClientConnectionHelper
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.service.LocalNetworkAccess
+import com.example.mux.service.SharedStorageAccess
 import com.example.mux.ui.components.ProcessStatusCard
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
@@ -64,8 +65,10 @@ fun DashboardScreen(
     val copiedMessage = stringResource(R.string.console_logs_copied)
 
     var isLocalNetworkGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
+    var isSharedStorageGranted by remember { mutableStateOf(SharedStorageAccess.isGranted(context)) }
     LifecycleResumeEffect(context) {
         isLocalNetworkGranted = LocalNetworkAccess.isGranted(context)
+        isSharedStorageGranted = SharedStorageAccess.isGranted(context)
         onPauseOrDispose { }
     }
 
@@ -83,6 +86,9 @@ fun DashboardScreen(
         connections = state.connections,
         isRestartRequired = state.isRestartRequired,
         isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
+        isSharedStorageDenied = SharedStorageAccess.isPermissionRequired() && !isSharedStorageGranted,
+        servedRoot = state.config?.rootPath,
+        onOpenStorageSettings = { SharedStorageAccess.openPermissionSettings(context) },
         logs = logs,
         sourceFilter = state.sourceFilter,
         tagFilter = state.tagFilter,
@@ -118,6 +124,9 @@ fun DashboardContent(
     connections: List<ClientConnectionDetails> = emptyList(),
     isRestartRequired: Boolean = false,
     isLocalNetworkDenied: Boolean = false,
+    isSharedStorageDenied: Boolean = false,
+    servedRoot: String? = null,
+    onOpenStorageSettings: () -> Unit = {},
     logs: List<ProcessLogEntry>,
     sourceFilter: LogSourceFilter,
     tagFilter: LogTagFilter,
@@ -155,6 +164,13 @@ fun DashboardContent(
 
         if (isLocalNetworkDenied) {
             LocalNetworkDeniedBanner()
+        }
+
+        if (isSharedStorageDenied) {
+            StorageAccessBanner(
+                servedRoot = servedRoot,
+                onOpenSettings = onOpenStorageSettings,
+            )
         }
 
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
@@ -359,6 +375,33 @@ private fun DashboardScreenPreview() {
                     "192.168.1.42",
                 )
             ),
+            logs = dashboardPreviewLogs(),
+            sourceFilter = LogSourceFilter.ALL,
+            tagFilter = LogTagFilter.ALL,
+            isAutoScrollEnabled = true,
+            onStartRclone = {},
+            onStartTuna = {},
+            onStopRclone = {},
+            onStopTuna = {},
+            onSourceFilterSelected = {},
+            onTagFilterSelected = {},
+            onToggleAutoScroll = {},
+            onClearLogs = {},
+            onCopyLogs = {},
+            onOpenTerminalInspector = {}
+        )
+    }
+}
+
+@Preview(name = "All files access denied", showBackground = true, widthDp = 420, heightDp = 900)
+@Composable
+private fun DashboardSharedStorageDeniedPreview() {
+    MuxTheme(dynamicColor = false) {
+        DashboardContent(
+            rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
+            tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
+            isSharedStorageDenied = true,
+            servedRoot = "files/rclone-root",
             logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,
             tagFilter = LogTagFilter.ALL,
