@@ -26,6 +26,8 @@ interface SettingsRepository {
     val deviceStateUrl: Flow<String>
     val isDeviceStateForwardingEnabled: Flow<Boolean>
     val isClipboardCaptureEnabled: Flow<Boolean>
+    val isBluetoothMediaCaptureEnabled: Flow<Boolean>
+    val isCellularTechnologyCaptureEnabled: Flow<Boolean>
 
     suspend fun getServerUrl(): String
     suspend fun isNotificationForwardingEnabled(): Boolean
@@ -33,6 +35,8 @@ interface SettingsRepository {
     suspend fun getDeviceStateUrl(): String
     suspend fun isDeviceStateForwardingEnabled(): Boolean
     suspend fun isClipboardCaptureEnabled(): Boolean
+    suspend fun isBluetoothMediaCaptureEnabled(): Boolean
+    suspend fun isCellularTechnologyCaptureEnabled(): Boolean
 
     suspend fun setServerUrl(url: String)
     suspend fun setNotificationForwardingEnabled(enabled: Boolean)
@@ -40,6 +44,8 @@ interface SettingsRepository {
     suspend fun setDeviceStateUrl(url: String)
     suspend fun setDeviceStateForwardingEnabled(enabled: Boolean)
     suspend fun setClipboardCaptureEnabled(enabled: Boolean)
+    suspend fun setBluetoothMediaCaptureEnabled(enabled: Boolean)
+    suspend fun setCellularTechnologyCaptureEnabled(enabled: Boolean)
 }
 
 /**
@@ -56,12 +62,16 @@ class SettingsRepositoryImpl(
         val KEY_DEVICE_STATE_URL = stringPreferencesKey("device_state_url")
         val KEY_DEVICE_STATE_FORWARDING_ENABLED = booleanPreferencesKey("device_state_forwarding_enabled")
         val KEY_CLIPBOARD_CAPTURE_ENABLED = booleanPreferencesKey("clipboard_capture_enabled")
+        val KEY_BLUETOOTH_MEDIA_CAPTURE_ENABLED = booleanPreferencesKey("bluetooth_media_capture_enabled")
+        val KEY_CELLULAR_TECHNOLOGY_CAPTURE_ENABLED = booleanPreferencesKey("cellular_technology_capture_enabled")
 
         const val DEFAULT_SERVER_URL = "http://192.168.1.100:8080/api/pushes"
         const val DEFAULT_DEVICE_STATE_URL = "http://192.168.1.100:8080/api/device-state"
         const val DEFAULT_FORWARDING_ENABLED = true
         const val DEFAULT_DEVICE_STATE_FORWARDING_ENABLED = true
         const val DEFAULT_CLIPBOARD_CAPTURE_ENABLED = false
+        const val DEFAULT_BLUETOOTH_MEDIA_CAPTURE_ENABLED = false
+        const val DEFAULT_CELLULAR_TECHNOLOGY_CAPTURE_ENABLED = false
     }
 
     override val serverUrl: Flow<String> = context.dataStore.data
@@ -136,6 +146,32 @@ class SettingsRepositoryImpl(
             preferences[KEY_CLIPBOARD_CAPTURE_ENABLED] ?: DEFAULT_CLIPBOARD_CAPTURE_ENABLED
         }
 
+    override val isBluetoothMediaCaptureEnabled: Flow<Boolean> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[KEY_BLUETOOTH_MEDIA_CAPTURE_ENABLED]
+                ?: DEFAULT_BLUETOOTH_MEDIA_CAPTURE_ENABLED
+        }
+
+    override val isCellularTechnologyCaptureEnabled: Flow<Boolean> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[KEY_CELLULAR_TECHNOLOGY_CAPTURE_ENABLED]
+                ?: DEFAULT_CELLULAR_TECHNOLOGY_CAPTURE_ENABLED
+        }
+
     override suspend fun getServerUrl(): String {
         return serverUrl.first()
     }
@@ -158,6 +194,14 @@ class SettingsRepositoryImpl(
 
     override suspend fun isClipboardCaptureEnabled(): Boolean {
         return isClipboardCaptureEnabled.first()
+    }
+
+    override suspend fun isBluetoothMediaCaptureEnabled(): Boolean {
+        return isBluetoothMediaCaptureEnabled.first()
+    }
+
+    override suspend fun isCellularTechnologyCaptureEnabled(): Boolean {
+        return isCellularTechnologyCaptureEnabled.first()
     }
 
     override suspend fun setServerUrl(url: String) {
@@ -193,6 +237,18 @@ class SettingsRepositoryImpl(
     override suspend fun setClipboardCaptureEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[KEY_CLIPBOARD_CAPTURE_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setBluetoothMediaCaptureEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[KEY_BLUETOOTH_MEDIA_CAPTURE_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setCellularTechnologyCaptureEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[KEY_CELLULAR_TECHNOLOGY_CAPTURE_ENABLED] = enabled
         }
     }
 }

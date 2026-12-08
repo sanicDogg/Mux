@@ -2,6 +2,8 @@ package com.example.mux.ui.settings
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -59,8 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
+import com.example.mux.service.DeviceCapturePermission
 import com.example.mux.ui.components.NotificationAccessBanner
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
@@ -83,13 +87,33 @@ fun SettingsScreen(
         }
     }
 
+    LifecycleResumeEffect(Unit) {
+        viewModel.syncPermissionGatedToggles { capability -> capability.isGranted(context) }
+        onPauseOrDispose { }
+    }
+
+    val onToggleBluetoothMedia = rememberPermissionGatedToggle(
+        capability = DeviceCapturePermission.BLUETOOTH_MEDIA,
+        onCommit = viewModel::setBluetoothMediaCaptureEnabled,
+    ) {
+        viewModel.reportPermissionDenied(DeviceCapturePermission.BLUETOOTH_MEDIA)
+    }
+    val onToggleCellularTechnology = rememberPermissionGatedToggle(
+        capability = DeviceCapturePermission.CELLULAR_TECHNOLOGY,
+        onCommit = viewModel::setCellularTechnologyCaptureEnabled,
+    ) {
+        viewModel.reportPermissionDenied(DeviceCapturePermission.CELLULAR_TECHNOLOGY)
+    }
+
     SettingsContent(
         state = state,
         isNotificationListenerGranted = isNotificationListenerGranted,
         onGrantPermissionClick = {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
         },
         onSaveServerUrl = { viewModel.setServerUrl(it) },
         onSaveApiKey = { viewModel.setApiKey(it) },
@@ -97,6 +121,8 @@ fun SettingsScreen(
         onSaveDeviceStateUrl = { viewModel.setDeviceStateUrl(it) },
         onToggleDeviceStateForwarding = { viewModel.setDeviceStateForwardingEnabled(it) },
         onToggleClipboardCapture = { viewModel.setClipboardCaptureEnabled(it) },
+        onToggleBluetoothMediaCapture = onToggleBluetoothMedia,
+        onToggleCellularTechnologyCapture = onToggleCellularTechnology,
         onSetPackageRuleMode = { viewModel.setPackageRuleMode(it) },
         onAddPackageRule = { viewModel.addPackageRule(it) },
         onRemovePackageRule = { viewModel.removePackageRule(it) },
@@ -105,6 +131,29 @@ fun SettingsScreen(
         modifier = modifier,
         bottomInset = bottomInset
     )
+}
+
+@Composable
+private fun rememberPermissionGatedToggle(
+    capability: DeviceCapturePermission,
+    onCommit: (Boolean) -> Unit,
+    onDenied: () -> Unit,
+): (Boolean) -> Unit {
+    val context = LocalContext.current
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) onCommit(true) else onDenied()
+    }
+
+    return { requested ->
+        when {
+            !requested -> onCommit(false)
+            capability.isGranted(context) -> onCommit(true)
+            else -> capability.requiredPermission()?.let { launcher.launch(it) }
+        }
+    }
 }
 
 @Composable
@@ -118,6 +167,8 @@ fun SettingsContent(
     onSaveDeviceStateUrl: (String) -> Unit,
     onToggleDeviceStateForwarding: (Boolean) -> Unit,
     onToggleClipboardCapture: (Boolean) -> Unit,
+    onToggleBluetoothMediaCapture: (Boolean) -> Unit,
+    onToggleCellularTechnologyCapture: (Boolean) -> Unit,
     onSetPackageRuleMode: (Boolean) -> Unit,
     onAddPackageRule: (String) -> Unit,
     onRemovePackageRule: (String) -> Unit,
@@ -209,15 +260,27 @@ fun SettingsContent(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            SaveAction(text = stringResource(R.string.device_state_save_endpoint)) {
+                onSaveDeviceStateUrl(deviceStateUrlInput)
+            }
             SettingToggleRow(
                 title = stringResource(R.string.device_state_clipboard_toggle),
                 description = stringResource(R.string.device_state_clipboard_description),
                 checked = state.isClipboardCaptureEnabled,
                 onCheckedChange = onToggleClipboardCapture
             )
-            SaveAction(text = stringResource(R.string.device_state_save_endpoint)) {
-                onSaveDeviceStateUrl(deviceStateUrlInput)
-            }
+            SettingToggleRow(
+                title = stringResource(R.string.device_state_bluetooth_media_toggle),
+                description = stringResource(R.string.device_state_bluetooth_media_description),
+                checked = state.isBluetoothMediaCaptureEnabled,
+                onCheckedChange = onToggleBluetoothMediaCapture
+            )
+            SettingToggleRow(
+                title = stringResource(R.string.device_state_cellular_technology_toggle),
+                description = stringResource(R.string.device_state_cellular_technology_description),
+                checked = state.isCellularTechnologyCaptureEnabled,
+                onCheckedChange = onToggleCellularTechnologyCapture
+            )
         }
 
         SettingsSection(
@@ -448,6 +511,7 @@ private fun SettingsPreviewContent(
         onGrantPermissionClick = {}, onSaveServerUrl = {}, onSaveApiKey = {},
         onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
         onToggleDeviceStateForwarding = {}, onToggleClipboardCapture = {},
+        onToggleBluetoothMediaCapture = {}, onToggleCellularTechnologyCapture = {},
         onSetPackageRuleMode = {}, onAddPackageRule = {}, onRemovePackageRule = {},
         onToggleSmsForwarding = {}, onToggleCallLogForwarding = {},
         showPackageFiltering = showPackageFiltering

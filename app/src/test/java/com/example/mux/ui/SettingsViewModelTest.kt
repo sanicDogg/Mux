@@ -1,5 +1,6 @@
 package com.example.mux.ui
 
+import com.example.mux.service.DeviceCapturePermission
 import com.example.mux.ui.settings.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -100,6 +101,103 @@ class SettingsViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.isSmsForwardingEnabled)
         assertTrue(state.isCallLogForwardingEnabled)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testPermissionGatedCapturesDefaultOff() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isBluetoothMediaCaptureEnabled)
+        assertFalse(state.isCellularTechnologyCaptureEnabled)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testEnablingCapturePersists() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.setBluetoothMediaCaptureEnabled(true)
+        viewModel.setCellularTechnologyCaptureEnabled(true)
+
+        assertTrue(viewModel.uiState.value.isBluetoothMediaCaptureEnabled)
+        assertTrue(viewModel.uiState.value.isCellularTechnologyCaptureEnabled)
+        assertTrue(settingsRepository.isBluetoothMediaCaptureEnabled())
+        assertTrue(settingsRepository.isCellularTechnologyCaptureEnabled())
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testDisablingCaptureNeedsNoPermission() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.setBluetoothMediaCaptureEnabled(true)
+        viewModel.setCellularTechnologyCaptureEnabled(true)
+
+        viewModel.setBluetoothMediaCaptureEnabled(false)
+        viewModel.setCellularTechnologyCaptureEnabled(false)
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isBluetoothMediaCaptureEnabled)
+        assertFalse(state.isCellularTechnologyCaptureEnabled)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSyncResetsTogglesWhenPermissionsWereRevoked() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.setBluetoothMediaCaptureEnabled(true)
+        viewModel.setCellularTechnologyCaptureEnabled(true)
+
+        // Both grants revoked from system settings while the app was backgrounded.
+        viewModel.syncPermissionGatedToggles { false }
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isBluetoothMediaCaptureEnabled)
+        assertFalse(state.isCellularTechnologyCaptureEnabled)
+        assertFalse(settingsRepository.isBluetoothMediaCaptureEnabled())
+        assertFalse(settingsRepository.isCellularTechnologyCaptureEnabled())
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSyncKeepsTogglesWhenPermissionsAreGranted() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.setBluetoothMediaCaptureEnabled(true)
+        viewModel.setCellularTechnologyCaptureEnabled(true)
+
+        viewModel.syncPermissionGatedToggles { true }
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isBluetoothMediaCaptureEnabled)
+        assertTrue(state.isCellularTechnologyCaptureEnabled)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSyncResetsOnlyTheCapabilityThatLostItsGrant() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.setBluetoothMediaCaptureEnabled(true)
+        viewModel.setCellularTechnologyCaptureEnabled(true)
+
+        viewModel.syncPermissionGatedToggles { capability ->
+            capability == DeviceCapturePermission.CELLULAR_TECHNOLOGY
+        }
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isBluetoothMediaCaptureEnabled)
+        assertTrue(state.isCellularTechnologyCaptureEnabled)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testDeniedRequestNeverEnablesTheToggle() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.reportPermissionDenied(DeviceCapturePermission.BLUETOOTH_MEDIA)
+
+        assertFalse(viewModel.uiState.value.isBluetoothMediaCaptureEnabled)
+        assertFalse(settingsRepository.isBluetoothMediaCaptureEnabled())
         collectJob.cancel()
     }
 }

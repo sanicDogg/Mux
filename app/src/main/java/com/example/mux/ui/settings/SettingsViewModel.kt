@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mux.MuxApplication
 import com.example.mux.data.repository.SettingsRepository
+import com.example.mux.service.DeviceCapturePermission
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,8 @@ data class SettingsUiState(
     val deviceStateUrl: String = "",
     val isDeviceStateForwardingEnabled: Boolean = true,
     val isClipboardCaptureEnabled: Boolean = false,
+    val isBluetoothMediaCaptureEnabled: Boolean = false,
+    val isCellularTechnologyCaptureEnabled: Boolean = false,
     val packageRules: List<String> = emptyList(),
     val isBlacklistMode: Boolean = true,
     val isSmsForwardingEnabled: Boolean = false,
@@ -33,7 +36,9 @@ private data class RepoSettings(
     val isNotificationForwardingEnabled: Boolean,
     val deviceStateUrl: String,
     val isDeviceStateForwardingEnabled: Boolean,
-    val isClipboardCaptureEnabled: Boolean
+    val isClipboardCaptureEnabled: Boolean,
+    val isBluetoothMediaCaptureEnabled: Boolean,
+    val isCellularTechnologyCaptureEnabled: Boolean
 )
 
 private data class LocalRuleSettings(
@@ -63,16 +68,25 @@ class SettingsViewModel(
             settingsRepository.isNotificationForwardingEnabled
         ) { url, key, enabled -> Triple(url, key, enabled) },
         settingsRepository.deviceStateUrl,
-        settingsRepository.isDeviceStateForwardingEnabled,
-        settingsRepository.isClipboardCaptureEnabled
-    ) { base, deviceStateUrl, deviceStateEnabled, clipboardEnabled ->
+        settingsRepository.isDeviceStateForwardingEnabled
+    ) { base, deviceStateUrl, deviceStateEnabled ->
+        Triple(base, deviceStateUrl, deviceStateEnabled)
+    }.combine(
+        combine(
+            settingsRepository.isClipboardCaptureEnabled,
+            settingsRepository.isBluetoothMediaCaptureEnabled,
+            settingsRepository.isCellularTechnologyCaptureEnabled
+        ) { clipboard, bluetooth, cellular -> Triple(clipboard, bluetooth, cellular) }
+    ) { deviceState, captures ->
         RepoSettings(
-            serverUrl = base.first,
-            apiKey = base.second,
-            isNotificationForwardingEnabled = base.third,
-            deviceStateUrl = deviceStateUrl,
-            isDeviceStateForwardingEnabled = deviceStateEnabled,
-            isClipboardCaptureEnabled = clipboardEnabled
+            serverUrl = deviceState.first.first,
+            apiKey = deviceState.first.second,
+            isNotificationForwardingEnabled = deviceState.first.third,
+            deviceStateUrl = deviceState.second,
+            isDeviceStateForwardingEnabled = deviceState.third,
+            isClipboardCaptureEnabled = captures.first,
+            isBluetoothMediaCaptureEnabled = captures.second,
+            isCellularTechnologyCaptureEnabled = captures.third
         )
     }
 
@@ -103,6 +117,8 @@ class SettingsViewModel(
             deviceStateUrl = repo.deviceStateUrl,
             isDeviceStateForwardingEnabled = repo.isDeviceStateForwardingEnabled,
             isClipboardCaptureEnabled = repo.isClipboardCaptureEnabled,
+            isBluetoothMediaCaptureEnabled = repo.isBluetoothMediaCaptureEnabled,
+            isCellularTechnologyCaptureEnabled = repo.isCellularTechnologyCaptureEnabled,
             packageRules = local.packageRules,
             isBlacklistMode = local.isBlacklistMode,
             isSmsForwardingEnabled = local.isSmsForwardingEnabled,
@@ -154,6 +170,64 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setClipboardCaptureEnabled(enabled)
             _statusMessage.value = if (enabled) "Clipboard capture enabled." else "Clipboard capture disabled."
+        }
+    }
+
+
+    fun setBluetoothMediaCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setBluetoothMediaCaptureEnabled(enabled)
+            _statusMessage.value =
+                if (enabled) "Bluetooth media capture enabled." else "Bluetooth media capture disabled."
+        }
+    }
+
+    fun setCellularTechnologyCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setCellularTechnologyCaptureEnabled(enabled)
+            _statusMessage.value =
+                if (enabled) "Cellular technology capture enabled." else "Cellular technology capture disabled."
+        }
+    }
+
+    /**
+     * Reconciles both permission-gated toggles with the live system state.
+     *
+     * Called on every `ON_RESUME`: a user who revokes `BLUETOOTH_CONNECT` or `READ_PHONE_STATE`
+     * from system settings would otherwise come back to a switch that reads "on" while the
+     * payload silently omits the value. Persisting the correction keeps DataStore and the UI in
+     * agreement, so the next capture and the next cold start both start from the truth.
+     *
+     * @param isGranted resolves the current grant state per capability; injected so the
+     *   reconciliation is unit-testable without an Android device.
+     */
+    fun syncPermissionGatedToggles(
+        isGranted: (DeviceCapturePermission) -> Boolean,
+    ) {
+        viewModelScope.launch {
+            val current = uiState.value
+            if (current.isBluetoothMediaCaptureEnabled &&
+                !isGranted(DeviceCapturePermission.BLUETOOTH_MEDIA)
+            ) {
+                settingsRepository.setBluetoothMediaCaptureEnabled(false)
+                _statusMessage.value = "Bluetooth media capture turned off: permission revoked."
+            }
+            if (current.isCellularTechnologyCaptureEnabled &&
+                !isGranted(DeviceCapturePermission.CELLULAR_TECHNOLOGY)
+            ) {
+                settingsRepository.setCellularTechnologyCaptureEnabled(false)
+                _statusMessage.value = "Cellular technology capture turned off: permission revoked."
+            }
+        }
+    }
+
+    fun reportPermissionDenied(capability: DeviceCapturePermission) {
+        _statusMessage.value = when (capability) {
+            DeviceCapturePermission.BLUETOOTH_MEDIA ->
+                "Bluetooth media capture needs the Nearby devices permission."
+
+            DeviceCapturePermission.CELLULAR_TECHNOLOGY ->
+                "Cellular technology capture needs the Phone permission."
         }
     }
 

@@ -92,6 +92,10 @@
     <string name="device_state_endpoint_placeholder">http://192.168.1.100:8080/api/device-state</string>
     <string name="device_state_clipboard_toggle">Clipboard capture</string>
     <string name="device_state_clipboard_description">Requires opt-in; Android may return empty text when this app is not in the foreground.</string>
+    <string name="device_state_bluetooth_media_toggle">Connected Bluetooth media capture</string>
+    <string name="device_state_bluetooth_media_description">Reports the name of the connected Bluetooth audio device. Requires the Nearby devices permission on Android 12 and newer.</string>
+    <string name="device_state_cellular_technology_toggle">Cellular technology capture</string>
+    <string name="device_state_cellular_technology_description">Reports the cellular radio type, for example 5G or LTE. Requires the Phone permission.</string>
     <string name="device_state_save_endpoint">Save Endpoint</string>
     <string name="device_state_save_endpoint_desc">Save Device State URL</string>
     <string name="device_state_sent">Device state sent.</string>

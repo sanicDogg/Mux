@@ -57,6 +57,8 @@ class DeviceStateProvider(
         withContext(Dispatchers.IO) {
             val timestamp = System.currentTimeMillis()
             val includeClipboard = settingsRepository.isClipboardCaptureEnabled()
+            val includeBluetoothMedia = settingsRepository.isBluetoothMediaCaptureEnabled()
+            val includeCellularTechnology = settingsRepository.isCellularTechnologyCaptureEnabled()
             val clipboardText = if (includeClipboard) readClipboardText() else null
 
             DeviceStatePayload(
@@ -67,10 +69,10 @@ class DeviceStateProvider(
                 signalStrength = readSignalStrength(),
                 cellularOperator = readCellularOperator(),
                 cellularOperators = readCellularOperators(),
-                cellularTechnology = readCellularTechnology(),
+                cellularTechnology = if (includeCellularTechnology) readCellularTechnology() else null,
                 isAirplaneModeOn = readAirplaneMode(),
                 isBluetoothOn = readBluetoothEnabled(),
-                bluetoothName = readConnectedBluetoothDeviceName(),
+                bluetoothName = if (includeBluetoothMedia) readConnectedBluetoothDeviceName() else "",
                 isVpnActive = readVpnActive(),
                 isMediaPlaying = readMediaActive(),
                 isHeadphonesConnected = readHeadphonesConnected(),

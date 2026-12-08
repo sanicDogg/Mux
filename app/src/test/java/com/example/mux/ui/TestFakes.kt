@@ -18,6 +18,8 @@ class FakeSettingsRepository : SettingsRepository {
     private val _deviceStateUrl = MutableStateFlow("http://127.0.0.1:8080/api/device-state")
     private val _deviceStateEnabled = MutableStateFlow(true)
     private val _clipboardEnabled = MutableStateFlow(false)
+    private val _bluetoothMediaEnabled = MutableStateFlow(false)
+    private val _cellularTechnologyEnabled = MutableStateFlow(false)
 
     override val serverUrl: Flow<String> = _serverUrl
     override val isNotificationForwardingEnabled: Flow<Boolean> = _enabled
@@ -25,6 +27,8 @@ class FakeSettingsRepository : SettingsRepository {
     override val deviceStateUrl: Flow<String> = _deviceStateUrl
     override val isDeviceStateForwardingEnabled: Flow<Boolean> = _deviceStateEnabled
     override val isClipboardCaptureEnabled: Flow<Boolean> = _clipboardEnabled
+    override val isBluetoothMediaCaptureEnabled: Flow<Boolean> = _bluetoothMediaEnabled
+    override val isCellularTechnologyCaptureEnabled: Flow<Boolean> = _cellularTechnologyEnabled
 
     override suspend fun getServerUrl(): String = _serverUrl.value
     override suspend fun isNotificationForwardingEnabled(): Boolean = _enabled.value
@@ -32,6 +36,8 @@ class FakeSettingsRepository : SettingsRepository {
     override suspend fun getDeviceStateUrl(): String = _deviceStateUrl.value
     override suspend fun isDeviceStateForwardingEnabled(): Boolean = _deviceStateEnabled.value
     override suspend fun isClipboardCaptureEnabled(): Boolean = _clipboardEnabled.value
+    override suspend fun isBluetoothMediaCaptureEnabled(): Boolean = _bluetoothMediaEnabled.value
+    override suspend fun isCellularTechnologyCaptureEnabled(): Boolean = _cellularTechnologyEnabled.value
 
     override suspend fun setServerUrl(url: String) { _serverUrl.value = url }
     override suspend fun setNotificationForwardingEnabled(enabled: Boolean) { _enabled.value = enabled }
@@ -39,6 +45,8 @@ class FakeSettingsRepository : SettingsRepository {
     override suspend fun setDeviceStateUrl(url: String) { _deviceStateUrl.value = url }
     override suspend fun setDeviceStateForwardingEnabled(enabled: Boolean) { _deviceStateEnabled.value = enabled }
     override suspend fun setClipboardCaptureEnabled(enabled: Boolean) { _clipboardEnabled.value = enabled }
+    override suspend fun setBluetoothMediaCaptureEnabled(enabled: Boolean) { _bluetoothMediaEnabled.value = enabled }
+    override suspend fun setCellularTechnologyCaptureEnabled(enabled: Boolean) { _cellularTechnologyEnabled.value = enabled }
 }
 
 class FakeDeviceStateTracker : DeviceStateTracker {
