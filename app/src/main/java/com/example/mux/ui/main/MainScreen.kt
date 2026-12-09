@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -192,6 +193,9 @@ private fun AppScaffold(
     val isDetail = !destination.isPrimary
     val isDetailActive = isTerminalInspectorOpen || isNotificationInspectorOpen
 
+    val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val settingsHasUnsavedChanges = settingsState.hasUnsavedChanges
+
     val pagerState = rememberPagerState(
         initialPage = destinations.indexOf(destination).coerceAtLeast(0)
     ) { destinations.size }
@@ -309,6 +313,15 @@ private fun AppScaffold(
                                         if (isNotificationInspectorOpen) R.string.acc_delete_notification
                                         else action.contentDescriptionRes
                                     )
+                                )
+                            }
+                            MuxHeaderAction.SAVE_SETTINGS -> IconButton(
+                                onClick = { settingsViewModel.saveEndpointDrafts() },
+                                enabled = settingsHasUnsavedChanges
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Save,
+                                    contentDescription = stringResource(action.contentDescriptionRes)
                                 )
                             }
                         }

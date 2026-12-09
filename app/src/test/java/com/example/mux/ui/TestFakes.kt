@@ -1,9 +1,11 @@
 package com.example.mux.ui
 
+import com.example.mux.data.forwarder.ConnectionProbe
 import com.example.mux.data.forwarder.DataForwarder
 import com.example.mux.data.model.DeviceStatePayload
 import com.example.mux.data.repository.SettingsRepository
 import com.example.mux.service.DeviceStateTracker
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +82,14 @@ class FakeDataForwarder : DataForwarder {
     var shouldSucceed: Boolean = true
     var lastPayloadSent: String? = null
     var lastEndpointUrl: String? = null
+    var connectionTestSucceeds: Boolean = true
+    var connectionTestError: Exception = Exception("Connection refused")
+    var connectionTestStatusCode: Int = 200
+    var connectionTestReasonPhrase: String = "OK"
+    var connectionTestLatencyMs: Long = 42
+
+    /** Endpoints passed to [testConnection], in call order. */
+    val testedEndpoints: MutableList<String> = mutableListOf()
 
     override suspend fun forwardNotification(payload: String): Result<Unit> {
         lastPayloadSent = payload
@@ -95,5 +105,48 @@ class FakeDataForwarder : DataForwarder {
         lastPayloadSent = payload
         lastEndpointUrl = endpointUrl
         return if (shouldSucceed) Result.success(Unit) else Result.failure(Exception("Endpoint error"))
+    }
+
+    override suspend fun testConnection(endpointUrl: String): Result<ConnectionProbe> {
+        testedEndpoints += endpointUrl
+        return if (connectionTestSucceeds) {
+            Result.success(
+                ConnectionProbe(
+                    statusCode = connectionTestStatusCode,
+                    reasonPhrase = connectionTestReasonPhrase,
+                    latencyMs = connectionTestLatencyMs
+                )
+            )
+        } else {
+            Result.failure(connectionTestError)
+        }
+    }
+}
+
+/**
+ * A [DataForwarder] whose connection probes each wait for an explicit release, so a test can
+ * force arbitrary completion orders (e.g. the first probe finishing after the second).
+ */
+class GatedDataForwarder : DataForwarder {
+    private val pending = ArrayDeque<CompletableDeferred<Result<ConnectionProbe>>>()
+
+    override suspend fun forwardNotification(payload: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun forwardDeviceState(payload: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun forwardDataToEndpoint(payload: String, endpointUrl: String): Result<Unit> =
+        Result.success(Unit)
+
+    override suspend fun testConnection(endpointUrl: String): Result<ConnectionProbe> {
+        val gate = CompletableDeferred<Result<ConnectionProbe>>()
+        pending.addLast(gate)
+        return gate.await()
+    }
+
+    /** Completes the most recently started unfinished probe successfully. */
+    fun releaseNext() {
+        pending.removeLast().complete(
+            Result.success(ConnectionProbe(statusCode = 200, reasonPhrase = "OK", latencyMs = 1))
+        )
     }
 }

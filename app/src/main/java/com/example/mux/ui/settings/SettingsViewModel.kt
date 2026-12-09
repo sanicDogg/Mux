@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mux.MuxApplication
+import com.example.mux.data.forwarder.ConnectionProbe
+import com.example.mux.data.forwarder.DataForwarder
 import com.example.mux.data.repository.SettingsRepository
 import com.example.mux.service.DeviceCapturePermission
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,23 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+sealed interface EndpointTestState {
+    data object Idle : EndpointTestState
+    data object Testing : EndpointTestState
+
+    /** The server answered. [probe] carries the status code and latency shown in the UI. */
+    data class Reachable(
+        val endpointUrl: String,
+        val probe: ConnectionProbe,
+    ) : EndpointTestState
+
+    /** The server could not be reached at all: DNS, TLS, refused, timeout or an invalid URL. */
+    data class Unreachable(
+        val endpointUrl: String,
+        val message: String?,
+    ) : EndpointTestState
+}
 
 data class SettingsUiState(
     val serverUrl: String = "",
@@ -27,6 +46,9 @@ data class SettingsUiState(
     val isBlacklistMode: Boolean = true,
     val isSmsForwardingEnabled: Boolean = false,
     val isCallLogForwardingEnabled: Boolean = false,
+    val notificationEndpointTest: EndpointTestState = EndpointTestState.Idle,
+    val deviceStateEndpointTest: EndpointTestState = EndpointTestState.Idle,
+    val hasUnsavedChanges: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -49,8 +71,20 @@ private data class LocalRuleSettings(
     val statusMessage: String?
 )
 
+private data class EndpointTestSettings(
+    val notificationEndpoint: EndpointTestState,
+    val deviceStateEndpoint: EndpointTestState
+)
+
+private data class EndpointDrafts(
+    val serverUrl: String,
+    val apiKey: String,
+    val deviceStateUrl: String
+)
+
 class SettingsViewModel(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val dataForwarder: DataForwarder
 ) : ViewModel() {
 
     private val _packageRules = MutableStateFlow<List<String>>(
@@ -59,7 +93,14 @@ class SettingsViewModel(
     private val _isBlacklistMode = MutableStateFlow(true)
     private val _isSmsForwardingEnabled = MutableStateFlow(false)
     private val _isCallLogForwardingEnabled = MutableStateFlow(false)
+    private val _notificationEndpointTest = MutableStateFlow<EndpointTestState>(EndpointTestState.Idle)
+    private val _deviceStateEndpointTest = MutableStateFlow<EndpointTestState>(EndpointTestState.Idle)
+    private val _drafts = MutableStateFlow<EndpointDrafts?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
+
+    /** Incremented per probe so a superseded probe cannot publish a stale verdict. */
+    private var notificationProbeId = 0
+    private var deviceStateProbeId = 0
 
     private val repoSettingsFlow = combine(
         combine(
@@ -105,11 +146,23 @@ class SettingsViewModel(
         )
     }
 
+    private val endpointTestFlow = combine(
+        _notificationEndpointTest,
+        _deviceStateEndpointTest
+    ) { notification, deviceState ->
+        EndpointTestSettings(
+            notificationEndpoint = notification,
+            deviceStateEndpoint = deviceState
+        )
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         repoSettingsFlow,
         localSettingsFlow,
+        endpointTestFlow,
+        _drafts,
         _statusMessage
-    ) { repo, local, msg ->
+    ) { repo, local, endpointTests, drafts, msg ->
         SettingsUiState(
             serverUrl = repo.serverUrl,
             apiKey = repo.apiKey,
@@ -123,6 +176,13 @@ class SettingsViewModel(
             isBlacklistMode = local.isBlacklistMode,
             isSmsForwardingEnabled = local.isSmsForwardingEnabled,
             isCallLogForwardingEnabled = local.isCallLogForwardingEnabled,
+            notificationEndpointTest = endpointTests.notificationEndpoint,
+            deviceStateEndpointTest = endpointTests.deviceStateEndpoint,
+            hasUnsavedChanges = drafts != null && (
+                drafts.serverUrl != repo.serverUrl ||
+                    drafts.apiKey != repo.apiKey ||
+                    drafts.deviceStateUrl != repo.deviceStateUrl
+                ),
             statusMessage = msg
         )
     }.stateIn(
@@ -141,7 +201,31 @@ class SettingsViewModel(
     fun setApiKey(key: String) {
         viewModelScope.launch {
             settingsRepository.setApiKey(key)
-            _statusMessage.value = "API Key / Auth Token updated."
+            _statusMessage.value = "API Key / Header Token updated."
+        }
+    }
+
+    fun onDraftsChanged(serverUrl: String, apiKey: String, deviceStateUrl: String) {
+        _drafts.update { current ->
+            if (current != null &&
+                current.serverUrl == serverUrl &&
+                current.apiKey == apiKey &&
+                current.deviceStateUrl == deviceStateUrl
+            ) {
+                current
+            } else {
+                EndpointDrafts(serverUrl, apiKey, deviceStateUrl)
+            }
+        }
+    }
+
+    fun saveEndpointDrafts() {
+        val drafts = _drafts.value ?: return
+        viewModelScope.launch {
+            settingsRepository.setServerUrl(drafts.serverUrl)
+            settingsRepository.setApiKey(drafts.apiKey)
+            settingsRepository.setDeviceStateUrl(drafts.deviceStateUrl)
+            _statusMessage.value = "Endpoints saved."
         }
     }
 
@@ -262,6 +346,50 @@ class SettingsViewModel(
         _statusMessage.value = if (enabled) "Call Log Forwarding enabled (Modular Placeholder)." else "Call Log Forwarding disabled."
     }
 
+    fun testNotificationEndpoint(url: String) {
+        notificationProbeId++
+        runEndpointTest(
+            url = url,
+            state = _notificationEndpointTest,
+            isCurrentProbe = { notificationProbeId },
+            probeId = notificationProbeId
+        )
+    }
+
+    fun testDeviceStateEndpoint(url: String) {
+        deviceStateProbeId++
+        runEndpointTest(
+            url = url,
+            state = _deviceStateEndpointTest,
+            isCurrentProbe = { deviceStateProbeId },
+            probeId = deviceStateProbeId
+        )
+    }
+
+    private fun runEndpointTest(
+        url: String,
+        state: MutableStateFlow<EndpointTestState>,
+        isCurrentProbe: () -> Int,
+        probeId: Int,
+    ) {
+        val trimmed = url.trim()
+        state.value = EndpointTestState.Testing
+
+        viewModelScope.launch {
+            val result = dataForwarder.testConnection(trimmed)
+            if (probeId != isCurrentProbe()) return@launch
+
+            state.value = result.fold(
+                onSuccess = { probe ->
+                    EndpointTestState.Reachable(trimmed, probe)
+                },
+                onFailure = { error ->
+                    EndpointTestState.Unreachable(trimmed, error.message)
+                }
+            )
+        }
+    }
+
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
@@ -270,7 +398,8 @@ class SettingsViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SettingsViewModel(
-                settingsRepository = app.settingsRepository
+                settingsRepository = app.settingsRepository,
+                dataForwarder = app.dataForwarder
             ) as T
         }
     }

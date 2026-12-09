@@ -13,26 +13,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -42,6 +50,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,14 +58,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -64,10 +80,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
+import com.example.mux.data.forwarder.ConnectionProbe
 import com.example.mux.service.DeviceCapturePermission
 import com.example.mux.ui.components.NotificationAccessBanner
 import com.example.mux.ui.theme.MuxTheme
+import com.example.mux.ui.theme.muxColors
 import com.example.mux.ui.theme.spacing
+
+private val CardHorizontalMargin = 12.dp
+
+private val ActionIconSize = 18.dp
+
+private val CompactTrailingIconSize = 32.dp
+
+private val TrailingIconGap = 2.dp
 
 @Composable
 fun SettingsScreen(
@@ -115,10 +141,9 @@ fun SettingsScreen(
                 }
             )
         },
-        onSaveServerUrl = { viewModel.setServerUrl(it) },
-        onSaveApiKey = { viewModel.setApiKey(it) },
+        onTestNotificationEndpoint = viewModel::testNotificationEndpoint,
         onToggleNotificationForwarding = { viewModel.setNotificationForwardingEnabled(it) },
-        onSaveDeviceStateUrl = { viewModel.setDeviceStateUrl(it) },
+        onTestDeviceStateEndpoint = viewModel::testDeviceStateEndpoint,
         onToggleDeviceStateForwarding = { viewModel.setDeviceStateForwardingEnabled(it) },
         onToggleClipboardCapture = { viewModel.setClipboardCaptureEnabled(it) },
         onToggleBluetoothMediaCapture = onToggleBluetoothMedia,
@@ -129,6 +154,7 @@ fun SettingsScreen(
         onToggleSmsForwarding = { viewModel.toggleSmsForwarding(it) },
         onToggleCallLogForwarding = { viewModel.toggleCallLogForwarding(it) },
         modifier = modifier,
+        onDraftsChanged = viewModel::onDraftsChanged,
         bottomInset = bottomInset
     )
 }
@@ -161,10 +187,9 @@ fun SettingsContent(
     state: SettingsUiState,
     isNotificationListenerGranted: Boolean,
     onGrantPermissionClick: () -> Unit,
-    onSaveServerUrl: (String) -> Unit,
-    onSaveApiKey: (String) -> Unit,
+    onTestNotificationEndpoint: (String) -> Unit,
     onToggleNotificationForwarding: (Boolean) -> Unit,
-    onSaveDeviceStateUrl: (String) -> Unit,
+    onTestDeviceStateEndpoint: (String) -> Unit,
     onToggleDeviceStateForwarding: (Boolean) -> Unit,
     onToggleClipboardCapture: (Boolean) -> Unit,
     onToggleBluetoothMediaCapture: (Boolean) -> Unit,
@@ -175,6 +200,7 @@ fun SettingsContent(
     onToggleSmsForwarding: (Boolean) -> Unit,
     onToggleCallLogForwarding: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onDraftsChanged: (serverUrl: String, apiKey: String, deviceStateUrl: String) -> Unit = { _, _, _ -> },
     showPackageFiltering: Boolean = false,
     bottomInset: Dp = 0.dp,
 ) {
@@ -186,12 +212,17 @@ fun SettingsContent(
     var newPackageInput by remember { mutableStateOf("") }
     val spacing = MaterialTheme.spacing
 
+    // Report the drafts upward so the shell's single Save action knows whether it has work to do.
+    LaunchedEffect(serverUrlInput, apiKeyInput, deviceStateUrlInput) {
+        onDraftsChanged(serverUrlInput, apiKeyInput, deviceStateUrlInput)
+    }
+
     // MainScreen's Scaffold applies/consumes innerPadding and imePadding exactly once.
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.screenMargin)
+            .padding(horizontal = CardHorizontalMargin, vertical = spacing.screenMargin)
             .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
@@ -207,28 +238,31 @@ fun SettingsContent(
             headerToggleChecked = state.isNotificationForwardingEnabled,
             onHeaderToggleChange = onToggleNotificationForwarding
         ) {
-            OutlinedTextField(
+            EndpointTextField(
                 value = serverUrlInput,
                 onValueChange = { serverUrlInput = it },
-                label = { Text(stringResource(R.string.settings_server_url_label)) },
-                placeholder = { Text(stringResource(R.string.settings_server_url_placeholder)) },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                modifier = Modifier.fillMaxWidth()
+                label = stringResource(R.string.settings_server_url_label),
+                placeholder = stringResource(R.string.settings_server_url_placeholder),
+                clearContentDescription = stringResource(R.string.acc_clear_server_url),
+                probe = EndpointProbeSlot(
+                    testState = state.notificationEndpointTest,
+                    accessibilityLabel = stringResource(R.string.acc_test_notification_endpoint),
+                    onTest = { onTestNotificationEndpoint(serverUrlInput) }
+                )
             )
-            OutlinedTextField(
+            EndpointTestResult(
+                testState = state.notificationEndpointTest,
+                currentUrl = serverUrlInput
+            )
+            EndpointTextField(
                 value = apiKeyInput,
                 onValueChange = { apiKeyInput = it },
-                label = { Text(stringResource(R.string.settings_api_key_label)) },
-                placeholder = { Text(stringResource(R.string.settings_api_key_placeholder)) },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                modifier = Modifier.fillMaxWidth()
+                label = stringResource(R.string.settings_api_key_label),
+                placeholder = stringResource(R.string.settings_api_key_placeholder),
+                clearContentDescription = stringResource(R.string.acc_clear_api_key),
+                keyboardType = KeyboardType.Text,
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) }
             )
-            SaveAction(text = stringResource(R.string.settings_save_server_config)) {
-                onSaveServerUrl(serverUrlInput)
-                onSaveApiKey(apiKeyInput)
-            }
 
             if (showPackageFiltering) {
                 PackageFilteringSection(
@@ -252,17 +286,22 @@ fun SettingsContent(
             headerToggleChecked = state.isDeviceStateForwardingEnabled,
             onHeaderToggleChange = onToggleDeviceStateForwarding
         ) {
-            OutlinedTextField(
+            EndpointTextField(
                 value = deviceStateUrlInput,
                 onValueChange = { deviceStateUrlInput = it },
-                label = { Text(stringResource(R.string.device_state_endpoint_label)) },
-                placeholder = { Text(stringResource(R.string.device_state_endpoint_placeholder)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                label = stringResource(R.string.device_state_endpoint_label),
+                placeholder = stringResource(R.string.device_state_endpoint_placeholder),
+                clearContentDescription = stringResource(R.string.acc_clear_device_state_url),
+                probe = EndpointProbeSlot(
+                    testState = state.deviceStateEndpointTest,
+                    accessibilityLabel = stringResource(R.string.acc_test_device_state_endpoint),
+                    onTest = { onTestDeviceStateEndpoint(deviceStateUrlInput) }
+                )
             )
-            SaveAction(text = stringResource(R.string.device_state_save_endpoint)) {
-                onSaveDeviceStateUrl(deviceStateUrlInput)
-            }
+            EndpointTestResult(
+                testState = state.deviceStateEndpointTest,
+                currentUrl = deviceStateUrlInput
+            )
             SettingToggleRow(
                 title = stringResource(R.string.device_state_clipboard_toggle),
                 description = stringResource(R.string.device_state_clipboard_description),
@@ -306,13 +345,245 @@ fun SettingsContent(
 }
 
 @Composable
-private fun SaveAction(text: String, onClick: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Button(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
-            Icon(Icons.Rounded.Save, contentDescription = null)
-            Spacer(modifier = Modifier.width(MaterialTheme.spacing.iconGap))
-            Text(text)
+private fun EndpointTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    clearContentDescription: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Uri,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    probe: EndpointProbeSlot? = null,
+) {
+    val focusManager = LocalFocusManager.current
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(value, selection = TextRange(value.length)))
+    }
+
+    var isFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(value) {
+        if (value != fieldValue.text) {
+            fieldValue = TextFieldValue(value, selection = TextRange(value.length))
         }
+    }
+
+    val isEmpty = fieldValue.text.isEmpty()
+
+    val showClear = isFocused && !isEmpty
+
+    val trailingContent: (@Composable () -> Unit)? = if (!showClear && probe == null) {
+        null
+    } else {
+        {
+            Row(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .wrapContentWidth(Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(TrailingIconGap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showClear) {
+                    CompactTrailingIconButton(onClick = {
+                        fieldValue = TextFieldValue("")
+                        onValueChange("")
+                    }) {
+                        Icon(
+                            imageVector = Icons.Filled.Clear,
+                            contentDescription = clearContentDescription,
+                            modifier = Modifier.size(ActionIconSize)
+                        )
+                    }
+                }
+                if (probe != null) {
+                    EndpointProbeButton(probe = probe, enabled = !isEmpty)
+                }
+            }
+        }
+    }
+
+    OutlinedTextField(
+        value = fieldValue,
+        onValueChange = { updated ->
+            fieldValue = updated
+            onValueChange(updated.text)
+        },
+        label = {
+            Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        placeholder = {
+            Text(text = placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        singleLine = true,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingContent,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { focusState ->
+                isFocused = focusState.isFocused
+                if (focusState.isFocused) {
+                    fieldValue = fieldValue.copy(
+                        selection = TextRange(fieldValue.text.length)
+                    )
+                }
+            }
+    )
+}
+
+/** Everything the inline probe button in [EndpointTextField] needs to render itself. */
+private data class EndpointProbeSlot(
+    val testState: EndpointTestState,
+    val accessibilityLabel: String,
+    val onTest: () -> Unit,
+)
+
+@Composable
+private fun CompactTrailingIconButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = LocalContentColor.current,
+    accessibilityLabel: String? = null,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier
+                .size(CompactTrailingIconSize)
+                .then(
+                    if (accessibilityLabel != null) {
+                        Modifier.semantics { contentDescription = accessibilityLabel }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides tint) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EndpointProbeButton(probe: EndpointProbeSlot, enabled: Boolean) {
+    val isTesting = probe.testState is EndpointTestState.Testing
+    val tint = when (probe.testState) {
+        is EndpointTestState.Reachable -> MaterialTheme.muxColors.success
+        is EndpointTestState.Unreachable -> MaterialTheme.colorScheme.error
+        else -> LocalContentColor.current
+    }
+
+    CompactTrailingIconButton(
+        onClick = probe.onTest,
+        enabled = enabled && !isTesting,
+        tint = tint,
+        accessibilityLabel = probe.accessibilityLabel
+    ) {
+        if (isTesting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(ActionIconSize),
+                strokeWidth = 2.dp,
+                color = tint
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.NetworkCheck,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(ActionIconSize)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EndpointTestResult(
+    testState: EndpointTestState,
+    currentUrl: String,
+) {
+    val spacing = MaterialTheme.spacing
+    val trimmedUrl = currentUrl.trim()
+
+    val result = when {
+        testState is EndpointTestState.Reachable && testState.endpointUrl == trimmedUrl -> testState
+        testState is EndpointTestState.Unreachable && testState.endpointUrl == trimmedUrl -> testState
+        else -> return
+    }
+
+    val isReachable = result is EndpointTestState.Reachable
+    val accent = if (isReachable) MaterialTheme.muxColors.success else MaterialTheme.colorScheme.error
+
+    val message = when (result) {
+        is EndpointTestState.Reachable -> {
+            val probe = result.probe
+            if (probe.reasonPhrase.isBlank()) {
+                stringResource(
+                    R.string.settings_probe_success_no_reason_format,
+                    stringResource(R.string.settings_endpoint_reachable),
+                    probe.statusCode,
+                    probe.latencyMs.toInt()
+                )
+            } else {
+                stringResource(
+                    R.string.settings_probe_success_format,
+                    stringResource(R.string.settings_endpoint_reachable),
+                    probe.statusCode,
+                    probe.reasonPhrase,
+                    probe.latencyMs.toInt()
+                )
+            }
+        }
+
+        is EndpointTestState.Unreachable -> stringResource(
+            R.string.settings_endpoint_failed,
+            result.message ?: stringResource(R.string.settings_endpoint_error_unknown)
+        )
+
+        else -> return
+    }
+
+    val accessibilityLabel = when (result) {
+        is EndpointTestState.Reachable -> stringResource(
+            R.string.acc_endpoint_status_success,
+            result.probe.statusCode,
+            result.probe.reasonPhrase,
+            result.probe.latencyMs.toInt()
+        )
+
+        is EndpointTestState.Unreachable -> stringResource(
+            R.string.acc_endpoint_status_error,
+            result.message ?: stringResource(R.string.settings_endpoint_error_unknown)
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
+        horizontalArrangement = Arrangement.spacedBy(spacing.microGap),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (isReachable) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(ActionIconSize)
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = accent,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -330,26 +601,52 @@ private fun PackageFilteringSection(
     val spacing = MaterialTheme.spacing
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.itemGap)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text(stringResource(R.string.settings_package_filter_mode), style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = stringResource(R.string.settings_package_filter_mode),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = isBlacklistMode,
                 onClick = { onSetPackageRuleMode(true) },
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-            ) { Text(stringResource(R.string.settings_package_blacklist)) }
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_package_blacklist),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             SegmentedButton(
                 selected = !isBlacklistMode,
                 onClick = { onSetPackageRuleMode(false) },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-            ) { Text(stringResource(R.string.settings_package_whitelist)) }
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_package_whitelist),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newPackageInput,
                 onValueChange = onNewPackageInputChange,
-                label = { Text(stringResource(R.string.settings_package_name_label)) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.settings_package_name_label),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 placeholder = { Text(stringResource(R.string.settings_package_name_placeholder)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(spacing.compactPadding))
@@ -403,7 +700,9 @@ private fun SettingsSection(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(spacing.contentPadding),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.itemGap, vertical = spacing.contentPadding),
             verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
             val isToggle = headerToggleChecked != null && onHeaderToggleChange != null
@@ -428,6 +727,8 @@ private fun SettingsSection(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (headerToggleChecked != null) {
@@ -489,27 +790,39 @@ private fun SettingToggleRow(
 }
 
 private fun previewSettingsState(
-    isNotificationForwardingEnabled: Boolean = true
+    isNotificationForwardingEnabled: Boolean = true,
+    notificationEndpointTest: EndpointTestState = EndpointTestState.Idle,
+    deviceStateEndpointTest: EndpointTestState = EndpointTestState.Idle
 ) = SettingsUiState(
     serverUrl = "http://192.168.1.100:8080/api/pushes",
     apiKey = "token_12345",
     isNotificationForwardingEnabled = isNotificationForwardingEnabled,
     deviceStateUrl = "http://192.168.1.100:8080/api/device-state",
     isDeviceStateForwardingEnabled = true,
-    packageRules = listOf("com.whatsapp", "com.telegram")
+    packageRules = listOf("com.whatsapp", "com.telegram"),
+    notificationEndpointTest = notificationEndpointTest,
+    deviceStateEndpointTest = deviceStateEndpointTest
 )
 
 @Composable
 private fun SettingsPreviewContent(
     showPackageFiltering: Boolean = false,
     isNotificationListenerGranted: Boolean = true,
-    isNotificationForwardingEnabled: Boolean = true
+    isNotificationForwardingEnabled: Boolean = true,
+    notificationEndpointTest: EndpointTestState = EndpointTestState.Idle,
+    deviceStateEndpointTest: EndpointTestState = EndpointTestState.Idle
 ) {
     SettingsContent(
-        state = previewSettingsState(isNotificationForwardingEnabled),
+        state = previewSettingsState(
+            isNotificationForwardingEnabled = isNotificationForwardingEnabled,
+            notificationEndpointTest = notificationEndpointTest,
+            deviceStateEndpointTest = deviceStateEndpointTest
+        ),
         isNotificationListenerGranted = isNotificationListenerGranted,
-        onGrantPermissionClick = {}, onSaveServerUrl = {}, onSaveApiKey = {},
-        onToggleNotificationForwarding = {}, onSaveDeviceStateUrl = {},
+        onGrantPermissionClick = {},
+        onTestNotificationEndpoint = {},
+        onToggleNotificationForwarding = {},
+        onTestDeviceStateEndpoint = {},
         onToggleDeviceStateForwarding = {}, onToggleClipboardCapture = {},
         onToggleBluetoothMediaCapture = {}, onToggleCellularTechnologyCapture = {},
         onSetPackageRuleMode = {}, onAddPackageRule = {}, onRemovePackageRule = {},
@@ -523,6 +836,27 @@ private fun SettingsPreviewContent(
 @Composable
 private fun SettingsScreenPreview() {
     MuxTheme(dynamicColor = false) { SettingsPreviewContent() }
+}
+
+@Preview(name = "Endpoint test results", showBackground = true, widthDp = 360, heightDp = 1000)
+@Composable
+private fun SettingsEndpointTestPreview() {
+    MuxTheme(dynamicColor = false) {
+        SettingsPreviewContent(
+            deviceStateEndpointTest = EndpointTestState.Reachable(
+                endpointUrl = "http://192.168.1.100:8080/api/device-state",
+                probe = ConnectionProbe(
+                    statusCode = 200,
+                    reasonPhrase = "OK",
+                    latencyMs = 45
+                )
+            ),
+            notificationEndpointTest = EndpointTestState.Unreachable(
+                endpointUrl = "http://192.168.1.100:8080/api/pushes",
+                message = "Connection refused"
+            )
+        )
+    }
 }
 
 @Preview(name = "Package rules compact large font", showBackground = true, widthDp = 360, heightDp = 1000, fontScale = 1.5f)

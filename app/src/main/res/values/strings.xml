@@ -175,10 +175,38 @@
     <string name="settings_notification_section">Notification Interception</string>
     <string name="settings_server_url_label">Target Endpoint URL</string>
     <string name="settings_server_url_placeholder">http://192.168.1.100:8080/api/pushes</string>
-    <string name="settings_api_key_label">API Key / X-Api-Key Header Token</string>
+    <string name="settings_api_key_label">API Key / Header Token</string>
     <string name="settings_api_key_placeholder">Optional secret authorization token</string>
     <string name="settings_save_server_config">Save Server Config</string>
     <string name="acc_save_settings">Save settings</string>
+    <string name="acc_clear_server_url">Clear endpoint URL</string>
+    <string name="acc_clear_api_key">Clear API key</string>
+    <string name="acc_clear_device_state_url">Clear device state URL</string>
+
+    <!-- Settings: endpoint connection test -->
+    <string name="settings_test_connection">Test Connection</string>
+    <string name="settings_test_connection_testing">Testing…</string>
+    <!-- Short button label: must stay on one line in a compact window at a large font scale. -->
+    <string name="settings_test_connection_short">Test</string>
+    <string name="settings_save_short">Save</string>
+    <string name="acc_test_notification_endpoint">Test connection to the notification endpoint</string>
+    <string name="acc_test_device_state_endpoint">Test connection to the device state endpoint</string>
+    <string name="acc_endpoint_reachable">Endpoint reachable</string>
+    <string name="acc_endpoint_unreachable">Endpoint unreachable</string>
+    <string name="settings_endpoint_reachable">Reachable</string>
+    <!-- Read as a whole by screen readers: "Reachable, 200 OK, 45 milliseconds". -->
+    <string name="acc_endpoint_status_success">Reachable, HTTP %1$d %2$s, %3$d milliseconds</string>
+    <string name="acc_endpoint_status_error">Unreachable, %1$s</string>
+    <!-- Success badge, e.g. "Reachable • 200 OK (45 ms)". -->
+    <string name="settings_probe_success_format">%1$s • HTTP %2$d %3$s (%4$d ms)</string>
+    <string name="settings_probe_success_no_reason_format">%1$s • HTTP %2$d (%3$d ms)</string>
+    <string name="settings_probe_error">Unreachable</string>
+    <string name="settings_endpoint_failed">Failed: %1$s</string>
+    <string name="settings_endpoint_error_unknown">unknown error</string>
+
+    <!-- Settings: global save action -->
+    <string name="settings_save_all">Save</string>
+    <string name="acc_save_all_settings">Save endpoint settings</string>
 
     <!-- Settings: package filtering -->
     <string name="settings_package_filter_mode">Package Filter Mode</string>

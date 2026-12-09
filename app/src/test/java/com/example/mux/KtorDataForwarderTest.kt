@@ -3,11 +3,13 @@ package com.example.mux
 import com.example.mux.data.forwarder.ForwardingException
 import com.example.mux.data.forwarder.KtorDataForwarder
 import com.example.mux.data.forwarder.toForwardingStatus
+import com.example.mux.ui.FakeSettingsRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
@@ -156,8 +158,80 @@ class KtorDataForwarderTest {
         assertFalse(status.errorMessage!!.contains("http://"))
     }
 
+    @Test
+    fun testConnectionSucceedsOnHeadProbe() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Head, request.method)
+            respond("", HttpStatusCode.NoContent)
+        }
+        val forwarder = KtorDataForwarder(customClient = HttpClient(engine))
+
+        assertTrue(forwarder.testConnection("http://localhost:8080/api").isSuccess)
+    }
+
+    @Test
+    fun testConnectionTreatsAnHttpErrorAsReachable() = runTest {
+        // A webhook that rejects HEAD is still up; "reachable" is a transport-level verdict.
+        // The status code is reported, not turned into a failure.
+        val forwarder = forwarderRespondingWith(HttpStatusCode.MethodNotAllowed)
+
+        val probe = forwarder.testConnection("http://localhost:8080/api").getOrNull()
+
+        assertEquals(405, probe?.statusCode)
+        assertFalse(probe!!.isSuccess)
+    }
+
+    @Test
+    fun testConnectionReportsStatusCodeAndLatency() = runTest {
+        val forwarder = forwarderRespondingWith(HttpStatusCode.OK)
+
+        val probe = forwarder.testConnection("http://localhost:8080/api").getOrNull()
+
+        assertEquals(200, probe?.statusCode)
+        assertEquals("OK", probe?.reasonPhrase)
+        assertTrue(probe!!.isSuccess)
+        // Wall-clock measurement: only its presence and sanity are asserted, never its value.
+        assertTrue(probe.latencyMs >= 0)
+    }
+
+    @Test
+    fun testConnectionRejectsANonHttpUrl() = runTest {
+        val forwarder = KtorDataForwarder()
+
+        val failure = forwarder.testConnection("192.168.1.100:8080").exceptionOrNull()
+
+        assertTrue(failure is ForwardingException.InvalidEndpoint)
+        forwarder.close()
+    }
+
+    @Test
+    fun testConnectionReportsTransportFailuresTyped() = runTest {
+        val refusedEngine = MockEngine { _ -> throw ConnectException("Connection refused") }
+        val refused = KtorDataForwarder(customClient = HttpClient(refusedEngine))
+
+        val failure = refused.testConnection("http://localhost:8080/api").exceptionOrNull()
+
+        assertTrue(failure is ForwardingException.ConnectionRefused)
+        assertEquals("Connection refused", failure?.message)
+    }
+
+    @Test
+    fun testConnectionSendsTheApiKeyHeader() = runTest {
+        val repository = FakeSettingsRepository()
+        val engine = MockEngine { request ->
+            assertEquals("token123", request.headers["X-Api-Key"])
+            respond("", HttpStatusCode.NoContent)
+        }
+        val forwarder = KtorDataForwarder(
+            settingsRepository = repository,
+            customClient = HttpClient(engine)
+        )
+
+        assertTrue(forwarder.testConnection("http://localhost:8080/api").isSuccess)
+    }
+
     private fun forwarderRespondingWith(status: HttpStatusCode): KtorDataForwarder {
-        val mockEngine = MockEngine { _ -> respond("{}", status) }
+        val mockEngine = MockEngine { _ -> respond("", status) }
         return KtorDataForwarder(customClient = HttpClient(mockEngine))
     }
 }

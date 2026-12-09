@@ -5,6 +5,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -59,46 +61,92 @@ class KtorDataForwarder(
 
     override suspend fun forwardDataToEndpoint(payload: String, endpointUrl: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val url = endpointUrl.trim()
-            if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-                return@withContext Result.failure(ForwardingException.InvalidEndpoint(endpointUrl))
-            }
+            val url = normalizedEndpoint(endpointUrl)
+                ?: return@withContext Result.failure(
+                    ForwardingException.InvalidEndpoint(endpointUrl)
+                )
 
-            try {
-                val apiKey = settingsRepository?.getApiKey()
+            mapNetworkFailures {
                 val response: HttpResponse = client.post(url) {
                     contentType(ContentType.Application.Json)
                     setBody(payload)
-                    if (!apiKey.isNullOrBlank()) {
-                        header("X-Api-Key", apiKey)
-                    }
+                    applyApiKeyHeader()
                 }
-
-                if (response.status.isSuccess()) {
-                    Result.success(Unit)
-                } else {
-                    // Typed so the UI can show `HTTP 502 · Bad Gateway` without parsing text.
-                    Result.failure(
-                        ForwardingException.HttpFailure(
-                            statusCode = response.status.value,
-                            reasonPhrase = response.status.description
-                        )
-                    )
-                }
-            } catch (e: io.ktor.client.plugins.HttpRequestTimeoutException) {
-                Result.failure(ForwardingException.Timeout(e))
-            } catch (e: java.net.SocketTimeoutException) {
-                Result.failure(ForwardingException.Timeout(e))
-            } catch (e: java.net.ConnectException) {
-                Result.failure(ForwardingException.ConnectionRefused(e))
-            } catch (e: IOException) {
-                Result.failure(ForwardingException.Network(e))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Result.failure(ForwardingException.Unexpected(e))
+                // Typed so the UI can show `HTTP 502 · Bad Gateway` without parsing text.
+                response.toResult()
             }
         }
+
+    override suspend fun testConnection(endpointUrl: String): Result<ConnectionProbe> =
+        withContext(Dispatchers.IO) {
+            val url = normalizedEndpoint(endpointUrl)
+                ?: return@withContext Result.failure(
+                    ForwardingException.InvalidEndpoint(endpointUrl)
+                )
+
+            mapNetworkFailures {
+                val startedAt = System.nanoTime()
+                val response = client.head(url) { applyApiKeyHeader() }
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+
+                Result.success(
+                    ConnectionProbe(
+                        statusCode = response.status.value,
+                        reasonPhrase = response.status.description,
+                        latencyMs = elapsedMs
+                    )
+                )
+            }
+        }
+
+    /** The API key is a server-wide credential, so probes authenticate like forwards do. */
+    private suspend fun HttpRequestBuilder.applyApiKeyHeader() {
+        val apiKey = settingsRepository?.getApiKey()
+        if (!apiKey.isNullOrBlank()) {
+            header("X-Api-Key", apiKey)
+        }
+    }
+
+    private fun HttpResponse.toResult(): Result<Unit> =
+        if (status.isSuccess()) {
+            Result.success(Unit)
+        } else {
+            Result.failure(
+                ForwardingException.HttpFailure(
+                    statusCode = status.value,
+                    reasonPhrase = status.description
+                )
+            )
+        }
+
+    /**
+     * Maps transport-level failures onto the typed [ForwardingException] hierarchy.
+     * Cancellation is rethrown so a cancelled coroutine is never reported as a network error.
+     */
+    private suspend fun <T> mapNetworkFailures(
+        block: suspend () -> Result<T>
+    ): Result<T> = try {
+        block()
+    } catch (e: io.ktor.client.plugins.HttpRequestTimeoutException) {
+        Result.failure(ForwardingException.Timeout(e))
+    } catch (e: java.net.SocketTimeoutException) {
+        Result.failure(ForwardingException.Timeout(e))
+    } catch (e: java.net.ConnectException) {
+        Result.failure(ForwardingException.ConnectionRefused(e))
+    } catch (e: IOException) {
+        Result.failure(ForwardingException.Network(e))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(ForwardingException.Unexpected(e))
+    }
+
+    /** Returns the trimmed URL when it is a usable http(s) endpoint, otherwise null. */
+    private fun normalizedEndpoint(endpointUrl: String): String? {
+        val url = endpointUrl.trim()
+        val isHttp = url.startsWith("http://") || url.startsWith("https://")
+        return url.takeIf { it.isNotBlank() && isHttp }
+    }
 
     fun close() {
         if (customClient == null) {

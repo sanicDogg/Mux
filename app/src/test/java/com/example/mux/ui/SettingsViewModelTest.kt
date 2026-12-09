@@ -1,12 +1,15 @@
 package com.example.mux.ui
 
+import com.example.mux.data.forwarder.ConnectionProbe
 import com.example.mux.service.DeviceCapturePermission
+import com.example.mux.ui.settings.EndpointTestState
 import com.example.mux.ui.settings.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -22,13 +25,18 @@ class SettingsViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var settingsRepository: FakeSettingsRepository
+    private lateinit var dataForwarder: FakeDataForwarder
     private lateinit var viewModel: SettingsViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         settingsRepository = FakeSettingsRepository()
-        viewModel = SettingsViewModel(settingsRepository = settingsRepository)
+        dataForwarder = FakeDataForwarder()
+        viewModel = SettingsViewModel(
+            settingsRepository = settingsRepository,
+            dataForwarder = dataForwarder
+        )
     }
 
     @After
@@ -198,6 +206,135 @@ class SettingsViewModelTest {
 
         assertFalse(viewModel.uiState.value.isBluetoothMediaCaptureEnabled)
         assertFalse(settingsRepository.isBluetoothMediaCaptureEnabled())
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testConnectionProbesTheDraftDeviceStateUrl() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        dataForwarder.connectionTestSucceeds = true
+
+        // A URL the user typed but has not saved yet: the probe must still use it.
+        viewModel.testDeviceStateEndpoint("  http://10.0.0.2:9090/api/device-state  ")
+
+        assertEquals(
+            listOf("http://10.0.0.2:9090/api/device-state"),
+            dataForwarder.testedEndpoints
+        )
+        assertEquals(
+            EndpointTestState.Reachable(
+                endpointUrl = "http://10.0.0.2:9090/api/device-state",
+                probe = ConnectionProbe(statusCode = 200, reasonPhrase = "OK", latencyMs = 42)
+            ),
+            viewModel.uiState.value.deviceStateEndpointTest
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testConnectionFailureKeepsTheErrorAndTheProbedUrl() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        dataForwarder.connectionTestSucceeds = false
+
+        viewModel.testNotificationEndpoint("http://10.0.0.3:8080/api/pushes")
+
+        assertEquals(
+            EndpointTestState.Unreachable(
+                endpointUrl = "http://10.0.0.3:8080/api/pushes",
+                message = "Connection refused"
+            ),
+            viewModel.uiState.value.notificationEndpointTest
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testTheTwoEndpointProbesAreIndependent() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.testNotificationEndpoint("http://10.0.0.4:8080/api/pushes")
+
+        // Probing notifications must not paint a verdict next to the device-state field.
+        assertEquals(EndpointTestState.Idle, viewModel.uiState.value.deviceStateEndpointTest)
+        assertEquals(
+            "http://10.0.0.4:8080/api/pushes",
+            (viewModel.uiState.value.notificationEndpointTest as EndpointTestState.Reachable)
+                .endpointUrl
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testASupersededProbeDoesNotOverwriteANewerOne() = runTest(testDispatcher) {
+        // A gated forwarder lets the older probe complete *after* the newer one, which is
+        // exactly the ordering that used to leave the current URL with a stale verdict.
+        val gatedForwarder = GatedDataForwarder()
+        val gatedViewModel = SettingsViewModel(
+            settingsRepository = settingsRepository,
+            dataForwarder = gatedForwarder
+        )
+        val collectJob = backgroundScope.launch { gatedViewModel.uiState.collect() }
+
+        gatedViewModel.testDeviceStateEndpoint("http://10.0.0.5:8080/api/device-state")
+        gatedViewModel.testDeviceStateEndpoint("http://10.0.0.6:8080/api/device-state")
+
+        gatedForwarder.releaseNext() // finishes the newest probe first
+        advanceUntilIdle()
+        gatedForwarder.releaseNext() // then the superseded one, which must stay silent
+        advanceUntilIdle()
+
+        assertEquals(
+            "http://10.0.0.6:8080/api/device-state",
+            (gatedViewModel.uiState.value.deviceStateEndpointTest as EndpointTestState.Reachable)
+                .endpointUrl
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testUnsavedChangesTrackTheDraftsAgainstWhatIsPersisted() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        // Before the screen reports anything there is nothing to save.
+        assertFalse(viewModel.uiState.value.hasUnsavedChanges)
+
+        // Reporting the persisted values back is not a change.
+        viewModel.onDraftsChanged(
+            serverUrl = settingsRepository.getServerUrl(),
+            apiKey = settingsRepository.getApiKey(),
+            deviceStateUrl = settingsRepository.getDeviceStateUrl()
+        )
+        assertFalse(viewModel.uiState.value.hasUnsavedChanges)
+
+        viewModel.onDraftsChanged(
+            serverUrl = "http://10.0.0.7:8080/api/pushes",
+            apiKey = settingsRepository.getApiKey(),
+            deviceStateUrl = settingsRepository.getDeviceStateUrl()
+        )
+        assertTrue(viewModel.uiState.value.hasUnsavedChanges)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testGlobalSavePersistsEveryEndpointDraft() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.onDraftsChanged(
+            serverUrl = "http://10.0.0.8:8080/api/pushes",
+            apiKey = "new_token",
+            deviceStateUrl = "http://10.0.0.8:8080/api/device-state"
+        )
+        viewModel.saveEndpointDrafts()
+
+        assertEquals("http://10.0.0.8:8080/api/pushes", settingsRepository.getServerUrl())
+        assertEquals("new_token", settingsRepository.getApiKey())
+        assertEquals(
+            "http://10.0.0.8:8080/api/device-state",
+            settingsRepository.getDeviceStateUrl()
+        )
+        // The single save action replaces the three per-field Save buttons, so it must clear
+        // the dirty flag in one go.
+        assertFalse(viewModel.uiState.value.hasUnsavedChanges)
         collectJob.cancel()
     }
 }

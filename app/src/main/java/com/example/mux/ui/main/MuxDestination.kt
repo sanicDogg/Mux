@@ -18,7 +18,13 @@ import com.example.mux.R
  */
 enum class MuxHeaderAction(@StringRes val contentDescriptionRes: Int) {
     /** Wipes the notification log — global to the whole list, not to one entry. */
-    CLEAR_NOTIFICATION_LOGS(R.string.acc_clear_logs)
+    CLEAR_NOTIFICATION_LOGS(R.string.acc_clear_logs),
+
+    /**
+     * Commits every endpoint field on the settings screen at once, replacing the per-field
+     * save buttons. Rendered as an icon so it never crowds out the title in a compact window.
+     */
+    SAVE_SETTINGS(R.string.acc_save_all_settings)
 }
 
 enum class MuxDestination(
@@ -36,7 +42,11 @@ enum class MuxDestination(
         headerActions = listOf(MuxHeaderAction.CLEAR_NOTIFICATION_LOGS)
     ),
     DEVICE_STATE(R.string.title_device_state, Icons.Outlined.Smartphone),
-    SETTINGS(R.string.title_settings, Icons.Rounded.Settings),
+    SETTINGS(
+        R.string.title_settings,
+        Icons.Rounded.Settings,
+        headerActions = listOf(MuxHeaderAction.SAVE_SETTINGS)
+    ),
 
     /** Detail destination reached from the Dashboard console; never a nav item. */
     TERMINAL_INSPECTOR(R.string.title_terminal_inspector, Icons.Rounded.Terminal, isPrimary = false);
