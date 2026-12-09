@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -94,6 +95,10 @@ private val ActionIconSize = 18.dp
 private val CompactTrailingIconSize = 32.dp
 
 private val TrailingIconGap = 2.dp
+
+private val TrailingIconEndInset = 8.dp
+
+private val MaterialMinimumInteractiveSize = 48.dp
 
 @Composable
 fun SettingsScreen(
@@ -379,8 +384,9 @@ private fun EndpointTextField(
         {
             Row(
                 modifier = Modifier
-                    .padding(end = 4.dp)
-                    .wrapContentWidth(Alignment.End),
+                    .widthIn(min = MaterialMinimumInteractiveSize)
+                    .wrapContentWidth(Alignment.End)
+                    .padding(end = TrailingIconEndInset),
                 horizontalArrangement = Arrangement.spacedBy(TrailingIconGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
