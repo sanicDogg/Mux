@@ -8,13 +8,13 @@ on:
       ref:
         description: rsync tag
         type: string
-        default: v3.4.1
+        default: v3.5.2
   workflow_dispatch:
     inputs:
       ref:
         description: rsync tag
         type: string
-        default: v3.4.1
+        default: v3.5.2
 
 jobs:
   build:
@@ -54,19 +54,19 @@ jobs:
           export CFLAGS="-O3 -fPIE -fPIC -ffunction-sections -fdata-sections"
 
           # 1. Build xxHash (ultra-fast XXH3/XXH64 hashing instead of MD5)
-          git clone -q --depth 1 --branch v0.8.3 https://github.com
+          git clone -q --depth 1 --branch v0.8.4 https://github.com/cyan4973/xxhash
           make -C xxHash libxxhash.a -j$(nproc)
           cp xxHash/xxhash.h xxHash/xxh3.h "$PREFIX/include/"
           cp xxHash/libxxhash.a "$PREFIX/lib/"
 
           # 2. Build LZ4 (maximally fast compression for Wi-Fi)
-          git clone -q --depth 1 --branch v1.10.0 https://github.com
+          git clone -q --depth 1 --branch v1.11.1 https://github.com/lz4/lz4
           make -C lz4/lib liblz4.a -j$(nproc)
           cp lz4/lib/lz4*.h "$PREFIX/include/"
           cp lz4/lib/liblz4.a "$PREFIX/lib/"
 
           # 3. Build rsync with accelerators linked and dead code stripped
-          git clone -q --depth 1 --branch "$REF" https://github.com
+          git clone -q --depth 1 --branch "$REF" https://github.com/RsyncProject/rsync
           cd rsync
 
           ./configure \
@@ -90,7 +90,7 @@ jobs:
           file ../out/arm64-v8a/librsync.so
           ls -lh ../out/arm64-v8a/librsync.so
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rsync-fast-android
           path: out/
