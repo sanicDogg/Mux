@@ -48,6 +48,7 @@ jobs:
           	_ "github.com/rclone/rclone/cmd/serve"
           	_ "github.com/rclone/rclone/cmd/serve/ftp"
           	_ "github.com/rclone/rclone/cmd/serve/http"
+            _ "github.com/rclone/rclone/cmd/serve/nfs"
           	_ "github.com/rclone/rclone/cmd/serve/sftp"
           	_ "github.com/rclone/rclone/cmd/serve/webdav"
           	_ "github.com/rclone/rclone/cmd/version"
