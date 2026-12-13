@@ -55,13 +55,13 @@ jobs:
 
           # 1. Build xxHash (ultra-fast XXH3/XXH64 hashing instead of MD5)
           git clone -q --depth 1 --branch v0.8.4 https://github.com/cyan4973/xxhash
-          make -C xxHash libxxhash.a -j$(nproc)
-          cp xxHash/xxhash.h xxHash/xxh3.h "$PREFIX/include/"
-          cp xxHash/libxxhash.a "$PREFIX/lib/"
+          make -C xxhash CC="$CC" AR="$AR" CFLAGS="$CFLAGS" libxxhash.a -j$(nproc)
+          cp xxhash/xxhash.h xxhash/xxh3.h "$PREFIX/include/"
+          cp xxhash/libxxhash.a "$PREFIX/lib/"
 
           # 2. Build LZ4 (maximally fast compression for Wi-Fi)
           git clone -q --depth 1 --branch v1.11.1 https://github.com/lz4/lz4
-          make -C lz4/lib liblz4.a -j$(nproc)
+          make -C lz4/lib CC="$CC" AR="$AR" CFLAGS="$CFLAGS" liblz4.a -j$(nproc)
           cp lz4/lib/lz4*.h "$PREFIX/include/"
           cp lz4/lib/liblz4.a "$PREFIX/lib/"
 
@@ -76,9 +76,10 @@ jobs:
             --disable-acl-support \
             --disable-xattr-support \
             --with-included-zlib \
+            --with-included-popt \
             CPPFLAGS="-I$PREFIX/include" \
             CFLAGS="-O3 -fPIE -ffunction-sections -fdata-sections" \
-            LDFLAGS="-L$PREFIX/lib -static -pie -Wl,--gc-sections"
+            LDFLAGS="-L$PREFIX/lib -pie -Wl,--gc-sections"
 
           make -j$(nproc)
 
