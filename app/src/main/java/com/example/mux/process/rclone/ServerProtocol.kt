@@ -110,13 +110,16 @@ enum class ServerProtocol(
     ),
 
     /**
-     * `rsync --daemon` — `rsync -av ./PhoneBackup rsync://<device-ip>:873/mux/`, which resumes
+     * `rsync --daemon` — `rsync -av ./PhoneBackup rsync://<device-ip>:8873/mux/`, which resumes
      * interrupted transfers and sends only changed blocks, so it is the cheapest way to sync a
      * large photo library over Wi-Fi.
      *
      * rclone has no rsync backend, so this is served by its own process ([ServedBy.RSYNC]) and
-     * configured through a generated `rsyncd.conf` rather than argv flags. 873 is the IANA rsync
-     * port and is above 1024, so an unprivileged app UID can bind it.
+     * configured through a generated `rsyncd.conf` rather than argv flags.
+     *
+     * The port is 8873 rather than rsync's IANA 873 because 873 is below 1024: binding it would
+     * need `CAP_NET_BIND_SERVICE`, which apps never hold. 8873 is above the privileged range, so
+     * an unprivileged app UID can bind it, and clients pass `--port 8873`.
      *
      * `[backend]` is `rsync` because that is also rclone's *client-side* backend name, which
      * keeps `ClientConnectionHelper` able to build a connection string for it.

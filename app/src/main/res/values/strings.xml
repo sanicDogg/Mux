@@ -121,9 +121,9 @@
     <string name="rclone_protocol_subtitle">Served by the bundled rclone binary.</string>
     <!-- rsync daemon setup card -->
     <string name="rsync_setup_title">rsync daemon</string>
-    <string name="rsync_setup_subtitle">A separate process on port 873, independent of the file server.</string>
+    <string name="rsync_setup_subtitle">A separate process on port %1$d, independent of the file server.</string>
     <string name="rsync_module_label">Module name</string>
-    <string name="rsync_module_supporting">Clients connect to rsync://&lt;device-ip&gt;:873/&lt;module&gt;. Letters, digits, - and _ only.</string>
+    <string name="rsync_module_supporting">Clients connect to rsync://&lt;device-ip&gt;:%1$d/&lt;module&gt;. Letters, digits, - and _ only.</string>
     <string name="rsync_module_apply">Apply module name</string>
     <string name="rsync_credentials_none">Anonymous — anyone on your Wi-Fi can sync. Use a trusted network only.</string>
     <string name="rsync_make_anonymous">Make anonymous</string>

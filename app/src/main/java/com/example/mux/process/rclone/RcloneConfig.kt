@@ -87,7 +87,7 @@ data class RcloneConfig(
  * rsync and break every authenticated transfer.
  *
  * @param moduleName the `[module]` section in `rsyncd.conf`, and the path segment clients use
- *   (`rsync://host:873/<module>/`).
+ *   (`rsync://host:8873/<module>/`).
  * @param userName client user name, or `null` for an anonymous module.
  * @param password plain-text secret stored in a 0600 `rsyncd.secrets` file.
  */

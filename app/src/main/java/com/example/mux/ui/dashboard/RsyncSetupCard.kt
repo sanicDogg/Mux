@@ -37,7 +37,8 @@ import com.example.mux.ui.theme.spacing
  *
  * Its own card because it is its own process: the module name and credential pair have no effect
  * on the rclone file server, and sharing one form would imply otherwise. The port is shown but
- * not editable — `rsync --daemon` takes it from `rsyncd.conf`, and 873 is the IANA port.
+ * not editable — `rsync --daemon` takes it from `rsyncd.conf`, and it is pinned to
+ * [ServerProtocol.RSYNC]'s own port rather than the port configured for the rclone server.
  */
 @Composable
 fun RsyncSetupCard(
@@ -80,7 +81,10 @@ fun RsyncSetupCard(
         ) {
             SectionHeader(
                 title = stringResource(R.string.rsync_setup_title),
-                subtitle = stringResource(R.string.rsync_setup_subtitle),
+                subtitle = stringResource(
+                    R.string.rsync_setup_subtitle,
+                    ServerProtocol.RSYNC.daemonPort,
+                ),
             )
 
             OutlinedTextField(
@@ -91,7 +95,14 @@ fun RsyncSetupCard(
                     moduleInput = input.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
                 },
                 label = { Text(stringResource(R.string.rsync_module_label)) },
-                supportingText = { Text(stringResource(R.string.rsync_module_supporting)) },
+                supportingText = {
+                    Text(
+                        stringResource(
+                            R.string.rsync_module_supporting,
+                            ServerProtocol.RSYNC.daemonPort,
+                        )
+                    )
+                },
                 singleLine = true,
                 enabled = !isDaemonRunning,
                 keyboardOptions = KeyboardOptions(

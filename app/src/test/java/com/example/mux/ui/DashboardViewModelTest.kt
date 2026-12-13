@@ -449,7 +449,7 @@ class DashboardViewModelTest {
         // protocol selection would point that server at a backend it cannot serve.
         assertTrue(ServerProtocol.RSYNC.isRsyncDaemon)
         assertEquals(ProcessTag.RSYNC, ServerProtocol.RSYNC.processTag)
-        assertEquals("the daemon is pinned to the IANA port", 873, ServerProtocol.RSYNC.daemonPort)
+        assertEquals("the daemon is pinned to its own port", 8873, ServerProtocol.RSYNC.daemonPort)
         assertFalse(
             "the file server's protocol list must not include rsync",
             ServerProtocol.entries.filterNot { it.isRsyncDaemon }.contains(ServerProtocol.RSYNC),
@@ -474,9 +474,9 @@ class DashboardViewModelTest {
 
         val connection = viewModel.uiState.value.rsyncConnections.single()
 
-        assertEquals("rsync://192.168.1.42:873/mux", connection.url)
+        assertEquals("rsync://192.168.1.42:8873/mux", connection.url)
         assertEquals(CommandLabel.RSYNC, connection.commandLabel)
-        assertTrue(connection.command.contains("rsync://192.168.1.42:873/mux/"))
+        assertTrue(connection.command.contains("rsync://192.168.1.42:8873/mux/"))
         collectJob.cancel()
     }
 
@@ -484,9 +484,9 @@ class DashboardViewModelTest {
     fun testBothConnectionCardsCoexist() = runTest(testDispatcher) {
         val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
 
-        // Two cards, two URLs: the file server keeps its own protocol, rsync always points at 873.
+        // Two cards, two URLs: the file server keeps its own protocol, rsync always points at its own port.
         assertEquals("sftp://192.168.1.42:2022", viewModel.uiState.value.connections.single().url)
-        assertEquals("rsync://192.168.1.42:873/mux", viewModel.uiState.value.rsyncConnections.single().url)
+        assertEquals("rsync://192.168.1.42:8873/mux", viewModel.uiState.value.rsyncConnections.single().url)
         collectJob.cancel()
     }
 

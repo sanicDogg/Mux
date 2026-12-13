@@ -74,20 +74,84 @@ class RsyncDaemonControllerTest {
     }
 
     @Test
-    fun `config file binds the IANA rsync port not the configured rclone port`() {
+    fun `config file binds the daemon port not the configured rclone port`() {
         // The daemon reads its port from rsyncd.conf, so a stale 8080 from a previous WebDAV
         // selection must never leak in.
         val body = controller.buildConfigFile(
             rsyncConfig().copy(port = 8080)
         )
 
-        assertTrue(body.contains("port = 873"))
+        assertTrue(body.contains("port = 8873"))
         assertFalse(body.contains("port = 8080"))
     }
 
     @Test
     fun `config file is writable because every protocol is`() {
         assertTrue(controller.buildConfigFile(rsyncConfig()).contains("read only = no"))
+    }
+
+    @Test
+    fun `config file omits uid and gid so connections are not rejected`() {
+        // Android's seccomp filter blocks setgroups(). Emitting uid/gid makes rsync call it for
+        // every incoming connection, the child dies with SIGSYS, and the client reports
+        // "@ERROR: setgroups failed" before a single file moves.
+        val body = controller.buildConfigFile(rsyncConfig())
+
+        assertFalse("setgroups is blocked on Android", body.contains("uid ="))
+        assertFalse("setgroups is blocked on Android", body.contains("gid ="))
+    }
+
+    @Test
+    fun `startDaemon binds the rsync port regardless of the selected rclone protocol`() {
+        // Regression: the daemon used to take its port from config.protocol, which is whatever
+        // the rclone card has selected. With HTTP/WebDAV selected that is 8080, so rsyncd
+        // listened on 8080 while the dashboard advertised 8873 and every client hit a closed port.
+        val config = rsyncConfig().copy(
+            protocol = ServerProtocol.HTTP,
+            port = 8080,
+        )
+
+        val command = controller.buildCommand(ServerProtocol.RSYNC.daemonPort)
+
+        assertTrue(command.contains("8873"))
+        assertFalse("the rclone port must never reach the daemon", command.contains("8080"))
+        // The config file must agree with argv, or the two disagree about where to listen.
+        assertFalse(controller.buildConfigFile(config).contains("port = 8080"))
+    }
+
+    @Test
+    fun `config file logs to a real file so bind errors survive`() {
+        // rsync reports startup failures through FLOG (the `log file`), not stderr. Pointing that
+        // at /dev/stdout is why a failure previously surfaced as a bare exit code.
+        val body = controller.buildConfigFile(rsyncConfig())
+
+        assertTrue(body.contains("log file = ${controller.daemonLogFile.absolutePath}"))
+        assertFalse("stdout would swallow the error", body.contains("/dev/stdout"))
+    }
+
+    @Test
+    fun `buildCommand pins the port and log file on argv`() {
+        val command = controller.buildCommand(port = 9001)
+
+        assertTrue(command.contains("--port"))
+        assertTrue(command.contains("9001"))
+        assertTrue(command.contains("--log-file"))
+        assertTrue(command.contains(controller.daemonLogFile.absolutePath))
+    }
+
+    @Test
+    fun `daemonLogTail is empty when the daemon never wrote a log`() {
+        assertTrue(controller.daemonLogTail().isEmpty())
+    }
+
+    @Test
+    fun `daemonLogTail prefixes lines so they are identifiable in the console`() {
+        controller.writeConfigFile(rsyncConfig())
+        controller.daemonLogFile.writeText("\nbind failed: Address already in use\n")
+
+        val tail = controller.daemonLogTail()
+
+        assertEquals(listOf("[rsyncd] bind failed: Address already in use"), tail)
     }
 
     @Test
@@ -184,7 +248,7 @@ class RsyncDaemonControllerTest {
         val tunnel = controller.tunnelConfig(rsyncConfig().copy(tunnelSubdomain = "my-mux"))
 
         assertEquals(TunnelProtocol.TCP, tunnel.protocol)
-        assertEquals(873, tunnel.localPort)
+        assertEquals(8873, tunnel.localPort)
         assertEquals("my-mux", tunnel.subdomain)
     }
 
@@ -203,11 +267,11 @@ class RsyncDaemonControllerTest {
     }
 
     @Test
-    fun `validateConfig accepts rsync on its sub-1024 IANA port`() {
-        // 873 is below the unprivileged range rclone backends are validated against, but it is
+    fun `validateConfig accepts the rsync daemon port`() {
+        // The rsync port is below the unprivileged range rclone backends are validated against, but
         // the daemon's legitimate default and comes from rsyncd.conf, not the port field.
         assertTrue(configManager.validateConfig(rsyncConfig()))
-        assertTrue(rsyncConfig().copy(port = 873).listeningPort == 873)
+        assertTrue(rsyncConfig().copy(port = 88873).listeningPort == 8873)
     }
 
     @Test

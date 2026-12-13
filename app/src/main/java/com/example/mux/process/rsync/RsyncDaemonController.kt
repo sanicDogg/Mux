@@ -2,6 +2,7 @@ package com.example.mux.process.rsync
 
 import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
+import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.rclone.RcloneConfig
@@ -39,20 +40,32 @@ class RsyncDaemonController(
     val daemonSecretsFile: File
         get() = File(configManager.serverDir, DAEMON_SECRETS_NAME)
 
+    val daemonLogFile: File
+        get() = File(configManager.serverDir, DAEMON_LOG_NAME)
+
     /**
      * The argv for the daemon.
      *
      * `--no-detach` is load-bearing: without it rsync forks into the background and the parent
      * exits 0 immediately, so [NativeProcessManager] would report the server as stopped while it
      * is still holding the port. Staying in the foreground is also what lets the process manager
-     * capture the daemon's log output and kill it later.
+     * capture the daemon's output and kill it later.
+     *
+     * `--log-file` is passed here rather than only in `rsyncd.conf` because it also governs the
+     * messages logged *before* the config is fully applied, including socket setup failures.
      */
-    fun buildCommand(): List<String> = listOf(
+    fun buildCommand(
+        port: Int = ServerProtocol.RSYNC.daemonPort,
+    ): List<String> = listOf(
         rsyncBinary?.absolutePath ?: BINARY_NAME,
         DAEMON_FLAG,
         NO_DETACH_FLAG,
         CONFIG_FLAG,
         daemonConfigFile.absolutePath,
+        LOG_FILE_FLAG,
+        daemonLogFile.absolutePath,
+        PORT_FLAG,
+        port.toString(),
     )
 
     /**
@@ -70,8 +83,7 @@ class RsyncDaemonController(
         // can actually write to.
         appendLine("    pid file = ${File(configManager.serverDir, DAEMON_PID_NAME).absolutePath}")
         appendLine("    use chroot = no")
-        appendLine("    # Log to stdout so the dashboard console shows client connections.")
-        appendLine("    log file = /dev/stdout")
+        appendLine("    log file = ${daemonLogFile.absolutePath}")
         appendLine()
 
         val userName = config.rsync.userName?.takeIf { it.isNotBlank() }
@@ -137,13 +149,30 @@ class RsyncDaemonController(
         }
 
         writeConfigFile(config)
+        daemonLogFile.delete()
 
-        return processManager.startProcess(
+        val result = processManager.startProcess(
             tag = ProcessTag.RSYNC,
-            command = buildCommand(),
+            command = buildCommand(ServerProtocol.RSYNC.daemonPort),
             workingDir = File(config.rootPath).takeIf { it.isDirectory } ?: configManager.serverDir,
         )
+
+        if (result.isFailure) {
+            daemonLogTail().forEach { line ->
+                logRepository.addLog(ProcessTag.RSYNC, LogSource.STDERR, line)
+            }
+        }
+
+        return result
     }
+
+    fun daemonLogTail(maxLines: Int = LOG_TAIL_LINES): List<String> = runCatching {
+        if (!daemonLogFile.exists()) return emptyList()
+        daemonLogFile.readLines()
+            .filter { it.isNotBlank() }
+            .takeLast(maxLines)
+            .map { "[rsyncd] $it" }
+    }.getOrDefault(emptyList())
 
     suspend fun stopDaemon(): Boolean = processManager.stopProcess(ProcessTag.RSYNC)
 
@@ -173,8 +202,14 @@ class RsyncDaemonController(
         private const val NO_DETACH_FLAG = "--no-detach"
         private const val CONFIG_FLAG = "--config"
 
+        private const val LOG_FILE_FLAG = "--log-file"
+        private const val PORT_FLAG = "--port"
+
+        private const val LOG_TAIL_LINES = 20
+
         const val DAEMON_CONFIG_NAME = "rsyncd.conf"
         const val DAEMON_PID_NAME = "rsyncd.pid"
         const val DAEMON_SECRETS_NAME = "rsyncd.secrets"
+        const val DAEMON_LOG_NAME = "rsyncd.log"
     }
 }

@@ -473,8 +473,8 @@ class ClientConnectionHelperTest {
     fun `local rsync url points at the daemon port and module`() {
         val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
 
-        assertEquals("rsync://192.168.1.42:873/mux", details.url)
-        assertEquals("rsync · Local Wi-Fi · port 873", details.summary)
+        assertEquals("rsync://192.168.1.42:8873/mux", details.url)
+        assertEquals("rsync · Local Wi-Fi · port 8873", details.summary)
         assertEquals(CommandLabel.RSYNC, details.commandLabel)
     }
 
@@ -483,7 +483,7 @@ class ClientConnectionHelperTest {
         // 8080 would be left over from a previous WebDAV selection; the daemon ignores it.
         val details = ClientConnectionHelper.forLocal(rsyncConfig.copy(port = 8080), "192.168.1.42")!!
 
-        assertEquals("rsync://192.168.1.42:873/mux", details.url)
+        assertEquals("rsync://192.168.1.42:8873/mux", details.url)
     }
 
     @Test
@@ -491,7 +491,7 @@ class ClientConnectionHelperTest {
         val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
 
         assertEquals(
-            "rsync -av --partial --progress ./PhoneBackup rsync://192.168.1.42:873/mux/",
+            "rsync -av --partial --progress ./PhoneBackup rsync://192.168.1.42:8873/mux/",
             details.command,
         )
     }
@@ -503,7 +503,7 @@ class ClientConnectionHelperTest {
             "192.168.1.42",
         )!!
 
-        assertTrue(details.command.contains("rsync://mux@192.168.1.42:873/mux/"))
+        assertTrue(details.command.contains("rsync://mux@192.168.1.42:8873/mux/"))
         // rsyncd takes a password on stdin, never in the URL, so the plain text is not inlined.
         assertFalse(details.url.contains("plain-secret"))
     }
@@ -515,7 +515,7 @@ class ClientConnectionHelperTest {
             "10.0.0.5",
         )!!
 
-        assertTrue(details.command.endsWith("rsync://10.0.0.5:873/photos/"))
+        assertTrue(details.command.endsWith("rsync://10.0.0.5:8873/photos/"))
     }
 
     @Test

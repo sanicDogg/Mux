@@ -1,0 +1,5 @@
+#!/bin/sh
+# Placeholder for the real rsync daemon built by scripts/build_rsync_android.sh.
+# Receives: --daemon --no-detach --config=<generated rsyncd.conf>
+echo '[rsync] rsync daemon starting'
+echo '[rsync] module "mux" bound to the served root'
