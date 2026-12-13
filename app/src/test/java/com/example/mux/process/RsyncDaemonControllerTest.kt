@@ -21,6 +21,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RsyncDaemonControllerTest {
@@ -288,5 +289,54 @@ class RsyncDaemonControllerTest {
     fun `blank module never produces an empty section`() {
         assertNull(null)
         assertTrue(controller.buildConfigFile(rsyncConfig(module = "///")).contains("[mux]"))
+    }
+
+    // --- selectable folder -----------------------------------------------------------------
+
+    @Test
+    fun `module exports the configured rsync folder, not the file server root`() {
+        val ownFolder = tempFolder.newFolder("Camera")
+        val config = rsyncConfig().copy(
+            rootPath = tempFolder.root.absolutePath,
+            rsync = RsyncSettings(path = ownFolder.absolutePath),
+        )
+
+        val body = controller.buildConfigFile(config)
+
+        assertTrue(body.contains("path = ${ownFolder.absolutePath}"))
+        assertEquals(tempFolder.root.absolutePath, config.rootPath)
+    }
+
+    @Test
+    fun `module falls back to the file server root when no folder is chosen`() {
+        val config = rsyncConfig()
+
+        assertNull(config.rsync.path)
+        assertEquals(config.rootPath, config.rsyncRootPath)
+        assertTrue(controller.buildConfigFile(config).contains("path = ${config.rootPath}"))
+    }
+
+    @Test
+    fun `rsync-shaped config carries the module folder, not the server root`() {
+        val ownFolder = tempFolder.newFolder("Photos")
+        val config = rsyncConfig().copy(rsync = RsyncSettings(path = ownFolder.absolutePath))
+
+        assertEquals(ownFolder.absolutePath, config.asRsyncConfig.rootPath)
+    }
+
+    @Test
+    fun `startDaemon refuses a folder that no longer exists`() = testScope.runTest {
+        val missing = File(tempFolder.root, "was-unmounted")
+        val config = rsyncConfig().copy(
+            rsync = RsyncSettings(path = missing.absolutePath),
+        )
+
+        val result = controller.startDaemon(config)
+
+        assertTrue(result.isFailure)
+        assertTrue(
+            result.exceptionOrNull()?.message?.contains(missing.absolutePath) == true,
+        )
+        assertFalse(controller.isDaemonRunning())
     }
 }

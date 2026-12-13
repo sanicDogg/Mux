@@ -125,6 +125,15 @@
     <string name="rsync_module_label">Module name</string>
     <string name="rsync_module_supporting">Clients connect to rsync://&lt;device-ip&gt;:%1$d/&lt;module&gt;. Letters, digits, - and _ only.</string>
     <string name="rsync_module_apply">Apply module name</string>
+    <string name="rsync_folder_label">Folder to share</string>
+    <string name="rsync_folder_change">Change folder</string>
+    <string name="rsync_folder_reset">Use the file server folder</string>
+    <string name="rsync_folder_inherited">Following the file server&#8217;s folder. Pick one to share only that folder over rsync.</string>
+    <string name="rsync_folder_picker_title">Choose a folder</string>
+    <string name="rsync_folder_picker_use">Use this folder</string>
+    <string name="rsync_folder_picker_cancel">Cancel</string>
+    <string name="rsync_folder_picker_up">Go up one level</string>
+    <string name="rsync_folder_picker_empty">No subfolders here</string>
     <string name="rsync_credentials_none">Anonymous — anyone on your Wi-Fi can sync. Use a trusted network only.</string>
     <string name="rsync_make_anonymous">Make anonymous</string>
     <string name="protocol_webdav_desc">Fastest for large transfers — Finder ⌘K, Explorer, browsers, rclone.</string>

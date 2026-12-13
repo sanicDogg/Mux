@@ -491,7 +491,8 @@ class ClientConnectionHelperTest {
         val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
 
         assertEquals(
-            "rsync -av --partial --progress ./PhoneBackup rsync://192.168.1.42:8873/mux/",
+            "rsync -avh --partial --info=progress2 --modify-window=1 ./PhoneBackup " +
+                "rsync://192.168.1.42:8873/mux/",
             details.command,
         )
     }

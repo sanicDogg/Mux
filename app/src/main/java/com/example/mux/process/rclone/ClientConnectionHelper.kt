@@ -145,11 +145,6 @@ object ClientConnectionHelper {
 
     /**
      * A push to the rsync daemon, ready to paste into a shell.
-     *
-     * `--partial --progress` is what makes rsync worth having over WebDAV here: an interrupted
-     * photo sync resumes instead of restarting, and only changed blocks move on the next run.
-     * The trailing slash on `$sampleSource` is deliberately absent so the folder itself is created
-     * inside the module rather than its contents being merged into the module root.
      */
     fun buildRsyncCommand(
         config: RcloneConfig,
@@ -162,7 +157,7 @@ object ClientConnectionHelper {
             .orEmpty()
         val destination = baseUrl.substringAfter("://")
 
-        return "rsync -av --partial --progress $sampleSource " +
+        return "rsync -avh --partial --info=progress2 --modify-window=1 $sampleSource " +
             "rsync://$userPrefix${destination}/${config.rsync.safeModuleName}/"
     }
 

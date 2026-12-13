@@ -67,7 +67,11 @@ data class RcloneConfig(
             port = ServerProtocol.RSYNC.daemonPort,
             userName = rsync.userName,
             password = rsync.password,
+            rootPath = rsyncRootPath,
         )
+
+    val rsyncRootPath: String
+        get() = rsync.path?.takeIf { it.isNotBlank() } ?: rootPath
 
     companion object {
         val PORT_RANGE = 1024..65535
@@ -88,11 +92,15 @@ data class RcloneConfig(
  *
  * @param moduleName the `[module]` section in `rsyncd.conf`, and the path segment clients use
  *   (`rsync://host:8873/<module>/`).
+ * @param path the directory this module exports, or `null` to inherit [RcloneConfig.rootPath].
+ *   `rsyncd` is given the resolved target as `path =` in `rsyncd.conf`, so this is a real
+ *   filesystem path — never a `content://` tree URI from the system folder picker.
  * @param userName client user name, or `null` for an anonymous module.
  * @param password plain-text secret stored in a 0600 `rsyncd.secrets` file.
  */
 data class RsyncSettings(
     val moduleName: String = RcloneConfig.DEFAULT_RSYNC_MODULE,
+    val path: String? = null,
     val userName: String? = null,
     val password: String? = null,
 ) {

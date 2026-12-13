@@ -99,6 +99,7 @@ fun DashboardScreen(
         onStartRsync = { viewModel.startRsync() },
         onStopRsync = { viewModel.stopRsync() },
         onRsyncModuleNameChanged = { viewModel.setRsyncModuleName(it) },
+        onRsyncFolderChanged = { viewModel.setRsyncFolder(it) },
         onGenerateRsyncCredentials = { viewModel.generateRsyncCredentials() },
         onClearRsyncCredentials = { viewModel.clearRsyncCredentials() },
         onStartTuna = { viewModel.startTuna() },
@@ -150,6 +151,7 @@ fun DashboardContent(
     onGenerateCredentials: () -> Unit = {},
     onClearCredentials: () -> Unit = {},
     onRsyncModuleNameChanged: (String) -> Unit = {},
+    onRsyncFolderChanged: (String?) -> Unit = {},
     onGenerateRsyncCredentials: () -> Unit = {},
     onClearRsyncCredentials: () -> Unit = {},
     onSourceFilterSelected: (LogSourceFilter) -> Unit,
@@ -294,6 +296,7 @@ fun DashboardContent(
                 config = rsyncConfig,
                 isDaemonRunning = rsyncStatus.isRunning,
                 onModuleNameChanged = onRsyncModuleNameChanged,
+                onFolderChanged = onRsyncFolderChanged,
                 onGenerateCredentials = onGenerateRsyncCredentials,
                 onClearCredentials = onClearRsyncCredentials,
             )

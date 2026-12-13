@@ -115,6 +115,7 @@ class RcloneConfigManager(
             rsync = RsyncSettings(
                 moduleName = props.getProperty(KEY_RSYNC_MODULE)?.takeIf { it.isNotBlank() }
                     ?: RcloneConfig.DEFAULT_RSYNC_MODULE,
+                path = props.getProperty(KEY_RSYNC_PATH)?.takeIf { it.isNotBlank() },
                 userName = props.getProperty(KEY_RSYNC_USER)?.takeIf { it.isNotBlank() },
                 password = props.getProperty(KEY_RSYNC_PASS)?.takeIf { it.isNotBlank() },
             ),
@@ -136,6 +137,7 @@ class RcloneConfigManager(
             setProperty(KEY_TUNNEL_SUBDOMAIN, config.tunnelSubdomain.orEmpty())
             setProperty(KEY_EXTRA_FLAGS, config.extraFlags.joinToString("\n"))
             setProperty(KEY_RSYNC_MODULE, config.rsync.moduleName)
+            setProperty(KEY_RSYNC_PATH, config.rsync.path.orEmpty())
             setProperty(KEY_RSYNC_USER, config.rsync.userName.orEmpty())
             setProperty(KEY_RSYNC_PASS, config.rsync.password.orEmpty())
         }
@@ -217,6 +219,9 @@ class RcloneConfigManager(
     fun updateRsyncModuleName(name: String): RcloneConfig =
         updateRsync(loadConfig().rsync.copy(moduleName = name))
 
+    fun updateRsyncPath(path: String?): RcloneConfig =
+        updateRsync(loadConfig().rsync.copy(path = path?.takeIf { it.isNotBlank() }))
+
     fun updateRsyncCredentials(userName: String?, password: String?): RcloneConfig =
         updateRsync(
             loadConfig().rsync.copy(
@@ -239,6 +244,7 @@ class RcloneConfigManager(
         private const val KEY_TUNNEL_SUBDOMAIN = "tunnelSubdomain"
         private const val KEY_EXTRA_FLAGS = "extraFlags"
         private const val KEY_RSYNC_MODULE = "rsyncModuleName"
+        private const val KEY_RSYNC_PATH = "rsyncPath"
         private const val KEY_RSYNC_USER = "rsyncUser"
         private const val KEY_RSYNC_PASS = "rsyncPass"
     }

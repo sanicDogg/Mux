@@ -45,12 +45,15 @@ fun RsyncSetupCard(
     config: RcloneConfig,
     isDaemonRunning: Boolean,
     onModuleNameChanged: (String) -> Unit,
+    onFolderChanged: (String?) -> Unit,
     onGenerateCredentials: () -> Unit,
     onClearCredentials: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
     val focusManager = LocalFocusManager.current
+
+    var isPickingFolder by remember { mutableStateOf(false) }
 
     // Local draft so each keystroke does not hit disk; committed when the field loses focus or
     // the user presses Done, matching the endpoint fields in Settings.
@@ -126,11 +129,78 @@ fun RsyncSetupCard(
                 }
             }
 
+            RsyncFolderBlock(
+                config = config,
+                isDaemonRunning = isDaemonRunning,
+                onChangeClick = { isPickingFolder = true },
+                onResetClick = { onFolderChanged(null) },
+            )
+
             RsyncCredentialsBlock(
                 config = config,
                 onGenerateCredentials = onGenerateCredentials,
                 onClearCredentials = onClearCredentials,
             )
+        }
+    }
+
+    if (isPickingFolder) {
+        FolderPickerDialog(
+            initialPath = config.rsyncRootPath,
+            onDismiss = { isPickingFolder = false },
+            onSelect = { path ->
+                isPickingFolder = false
+                onFolderChanged(path)
+            },
+        )
+    }
+}
+
+/**
+ * Shows which folder this module exports and lets the user repoint it.
+ *
+ * The chosen folder is deliberately independent of the rclone file server's root, so this block
+ * states which one is in effect rather than showing a bare path the user has to interpret.
+ */
+@Composable
+private fun RsyncFolderBlock(
+    config: RcloneConfig,
+    isDaemonRunning: Boolean,
+    onChangeClick: () -> Unit,
+    onResetClick: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    val isInherited = config.rsync.path.isNullOrBlank()
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
+        Text(
+            text = stringResource(R.string.rsync_folder_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = config.rsyncRootPath,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (isInherited) {
+            Text(
+                text = stringResource(R.string.rsync_folder_inherited),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(spacing.microGap)) {
+            TextButton(onClick = onChangeClick, enabled = !isDaemonRunning) {
+                Text(stringResource(R.string.rsync_folder_change))
+            }
+            if (!isInherited) {
+                TextButton(onClick = onResetClick, enabled = !isDaemonRunning) {
+                    Text(stringResource(R.string.rsync_folder_reset))
+                }
+            }
         }
     }
 }
@@ -186,6 +256,29 @@ private fun RsyncSetupCardAnonymousPreview() {
             ),
             isDaemonRunning = false,
             onModuleNameChanged = {},
+            onFolderChanged = {},
+            onGenerateCredentials = {},
+            onClearCredentials = {},
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+        )
+    }
+}
+
+@Preview(name = "rsync — own folder selected", showBackground = true, widthDp = 420)
+@Composable
+private fun RsyncSetupCardOwnFolderPreview() {
+    MuxTheme(dynamicColor = false) {
+        RsyncSetupCard(
+            config = RcloneConfig(
+                rootPath = "/storage/emulated/0",
+                rsync = com.example.mux.process.rclone.RsyncSettings(
+                    moduleName = "photos",
+                    path = "/storage/emulated/0/DCIM/Camera",
+                ),
+            ),
+            isDaemonRunning = false,
+            onModuleNameChanged = {},
+            onFolderChanged = {},
             onGenerateCredentials = {},
             onClearCredentials = {},
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
@@ -208,6 +301,7 @@ private fun RsyncSetupCardAuthenticatedPreview() {
             ),
             isDaemonRunning = true,
             onModuleNameChanged = {},
+            onFolderChanged = {},
             onGenerateCredentials = {},
             onClearCredentials = {},
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),

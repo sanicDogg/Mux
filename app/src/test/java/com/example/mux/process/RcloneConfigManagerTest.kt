@@ -177,6 +177,53 @@ class RcloneConfigManagerTest {
     }
 
     @Test
+    fun `updateRsyncPath persists without touching the file server root`() {
+        val serverRoot = tempFolder.newFolder("server").absolutePath
+        val rsyncFolder = tempFolder.newFolder("Camera").absolutePath
+        configManager.updateRootPath(serverRoot)
+
+        configManager.updateRsyncPath(rsyncFolder)
+
+        val loaded = configManager.loadConfig()
+        assertEquals(rsyncFolder, loaded.rsync.path)
+        assertEquals(rsyncFolder, loaded.rsyncRootPath)
+        // The whole point of the separate field: the rclone server must not move with it.
+        assertEquals(serverRoot, loaded.rootPath)
+    }
+
+    @Test
+    fun `updateRsyncPath with null restores inheritance from the server root`() {
+        val rsyncFolder = tempFolder.newFolder("Camera").absolutePath
+        configManager.updateRsyncPath(rsyncFolder)
+
+        configManager.updateRsyncPath(null)
+
+        val loaded = configManager.loadConfig()
+        assertNull(loaded.rsync.path)
+        assertEquals(loaded.rootPath, loaded.rsyncRootPath)
+    }
+
+    @Test
+    fun `a config written before rsyncPath existed still loads`() {
+        // Forward compatibility matters here: upgrade in place must not lose the module name or
+        // silently start exporting a different directory.
+        val legacy = configManager.configFile
+        val props = java.util.Properties().apply {
+            load(legacy.inputStream())
+            remove("rsyncPath")
+            setProperty("root", "/storage/emulated/0")
+            setProperty("rsyncModuleName", "photos")
+        }
+        legacy.outputStream().use { props.store(it, "legacy") }
+
+        val loaded = configManager.loadConfig()
+
+        assertNull(loaded.rsync.path)
+        assertEquals("photos", loaded.rsync.moduleName)
+        assertEquals("/storage/emulated/0", loaded.rsyncRootPath)
+    }
+
+    @Test
     fun `updateCredentials stores and clears credentials`() {
         configManager.updateCredentials("alice", "obscured")
         assertEquals("alice", configManager.loadConfig().userName)

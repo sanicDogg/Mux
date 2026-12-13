@@ -387,6 +387,18 @@ class DashboardViewModel(
         }
     }
 
+    fun setRsyncFolder(path: String?) {
+        viewModelScope.launch {
+            val updated = withContext(ioDispatcher) { configManager.updateRsyncPath(path) }
+            _config.value = updated
+            if (rsyncDaemonController.isDaemonRunning()) {
+                restartRsync(updated)
+            } else {
+                _statusMessage.value = "rsync is now sharing ${updated.rsyncRootPath}."
+            }
+        }
+    }
+
     private suspend fun restartRsync(config: RcloneConfig) {
         rsyncDaemonController.stopDaemon()
         serverHost.start(ProcessTag.RSYNC)
