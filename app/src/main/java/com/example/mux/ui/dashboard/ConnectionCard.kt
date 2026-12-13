@@ -89,7 +89,7 @@ fun ConnectionCard(
                 ConnectionBlock(
                     connection = connection,
                     onCopyUrl = { copy(connection.url) },
-                    onCopyCommand = { copy(connection.rcloneCommand) },
+                    onCopyCommand = { copy(connection.command) },
                 )
             }
         }
@@ -118,8 +118,14 @@ private fun ConnectionBlock(
             onCopy = onCopyUrl,
         )
         CopyableRow(
-            label = stringResource(R.string.connection_rclone_label),
-            value = connection.rcloneCommand,
+            label = stringResource(
+                if (connection.isMountCommand) {
+                    R.string.connection_mount_label
+                } else {
+                    R.string.connection_rclone_label
+                }
+            ),
+            value = connection.command,
             onCopy = onCopyCommand,
         )
     }
@@ -165,6 +171,24 @@ private fun CopyableRow(
                 )
             }
         }
+    }
+}
+
+@Preview(name = "NFS mount", showBackground = true, widthDp = 420)
+@Composable
+private fun ConnectionCardNfsPreview() {
+    MuxTheme(dynamicColor = false) {
+        val nfsConfig = com.example.mux.process.rclone.RcloneConfig(
+            rootPath = "/storage/emulated/0",
+            protocol = com.example.mux.process.rclone.ServerProtocol.NFS,
+        )
+        ConnectionCard(
+            connections = listOfNotNull(
+                com.example.mux.process.rclone.ClientConnectionHelper
+                    .forLocal(nfsConfig, "192.168.1.42"),
+            ),
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin)
+        )
     }
 }
 

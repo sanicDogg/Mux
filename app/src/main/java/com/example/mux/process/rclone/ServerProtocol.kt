@@ -24,17 +24,23 @@ enum class TransferDirection {
  *   client side (used to build the connection string).
  * @param defaultPort the loopback port the server binds to, **and** the port the Tuna tunnel
  *   forwards (they must match or the tunnel forwards to nothing).
- * @param tunnelProtocol how the tunnel exposes that port to the internet. WebDAV and HTTP are
- *   plain HTTP (`tuna http 8080`), SFTP is raw TCP (`tuna tcp 2022`).
+ * @param tunnelProtocol how the tunnel exposes that port to the internet, or `null` when the
+ *   protocol must not be tunnelled. WebDAV and HTTP are plain HTTP (`tuna http 8080`), SFTP is
+ *   raw TCP (`tuna tcp 2022`).
  * @param label short human-readable name for the UI.
  * @param direction whether a client can write back; decides which way `rclone copy` runs.
+ * @param supportsAuthentication whether `rclone serve <backend>` accepts `--user`/`--pass`. When
+ *   `false` the credential controls are hidden and the flags are never emitted — rclone aborts
+ *   with `unknown flag` before binding the port, so borrowing another backend's flag is a hard
+ *   startup failure rather than a no-op.
  */
 enum class ServerProtocol(
     val backend: String,
     val defaultPort: Int,
-    val tunnelProtocol: TunnelProtocol,
+    val tunnelProtocol: TunnelProtocol?,
     val label: String,
     val direction: TransferDirection = TransferDirection.BIDIRECTIONAL,
+    val supportsAuthentication: Boolean = true,
 ) {
     /** `rclone serve sftp` — Finder, WinSCP, `sshfs`, `rclone mount`. */
     SFTP(
@@ -63,10 +69,33 @@ enum class ServerProtocol(
         label = "HTTP",
         direction = TransferDirection.READ_ONLY,
     ),
+
+    /**
+     * `rclone serve nfs` — an NFSv3 export the OS mounts natively with `mount -t nfs`, which is
+     * what makes the device show up as a real drive on Linux and macOS instead of a `⌘K` bookmark.
+     *
+     * NFS carries no authentication: a client is identified only by the UID/GID in its RPC
+     * headers, and rclone serves every caller. [supportsAuthentication] is therefore `false`, and
+     * the Tuna tunnel is withheld ([tunnelProtocol] `null`) — a public URL for an unauthenticated,
+     * read-write filesystem would hand the device's storage to anyone holding the link.
+     *
+     * 2049 is above 1024, so an unprivileged app UID can bind it without any capability
+     * (a port below 1024 would need `CAP_NET_BIND_SERVICE`, which apps never hold).
+     */
+    NFS(
+        backend = "nfs",
+        defaultPort = 2049,
+        tunnelProtocol = null,
+        label = "NFS",
+        supportsAuthentication = false,
+    ),
     ;
 
     /** `true` when a client can only read, so transfers must be pulled *from* the device. */
     val isReadOnly: Boolean get() = direction == TransferDirection.READ_ONLY
+
+    /** `true` when a public tunnel can safely expose this protocol. */
+    val isTunnelAvailable: Boolean get() = tunnelProtocol != null
 
     /** `true` when `rclone serve <backend> --pass` expects the obscured form rather than plain. */
     val requiresObscuredServerPassword: Boolean get() = this == SFTP

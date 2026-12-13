@@ -28,6 +28,11 @@ class ClientConnectionHelperTest {
         password = "plain-secret",
     )
 
+    private val nfsConfig = RcloneConfig(
+        rootPath = "/storage/emulated/0",
+        protocol = ServerProtocol.NFS,
+    )
+
     private val tunaEndpoint = TunaPublicUrl(
         url = "https://quiet-otter.tuna.am",
         scheme = "https",
@@ -358,6 +363,114 @@ class ClientConnectionHelperTest {
             "a writable backend keeps the local folder as the source",
             command.indexOf("./PhoneBackup") < command.indexOf(":webdav,"),
         )
+    }
+
+    // --- NFS -----------------------------------------------------------------------------
+
+    @Test
+    fun `local NFS url is the export path the client mounts`() {
+        val details = ClientConnectionHelper.forLocal(nfsConfig, "192.168.1.42")!!
+
+        // An NFS export is addressed as host:/ — the port rides in the mount options instead.
+        assertEquals("192.168.1.42:/", details.url)
+        assertEquals("NFS · Local Wi-Fi · port 2049", details.summary)
+    }
+
+    @Test
+    fun `local NFS details carry a mount command rather than an rclone copy`() {
+        val details = ClientConnectionHelper.forLocal(nfsConfig, "192.168.1.42")!!
+
+        assertEquals(
+            "mkdir -p ~/nfs_share\n" +
+                "mount -t nfs " +
+                "-o port=2049,mountport=2049,nfsvers=3,tcp,resvport,nolock " +
+                "192.168.1.42:/ ~/nfs_share",
+            details.command,
+        )
+        assertTrue("the card must label this a mount, not an rclone command", details.isMountCommand)
+    }
+
+    @Test
+    fun `NFS mount command pins both port and mountport`() {
+        val command = ClientConnectionHelper.buildNfsMountCommand("10.0.0.9", port = 12049)
+
+        // rclone serves NFS and MOUNT on one port, so a client that fell back to rpcbind on 111
+        // would find nothing listening. Both options must therefore track --addr.
+        assertTrue(command.contains("port=12049"))
+        assertTrue(command.contains("mountport=12049"))
+        assertTrue(command.contains("nfsvers=3"))
+        assertFalse("NFSv4 cannot express an out-of-band port", command.contains("nfsvers=4"))
+        assertTrue("the mount point must be created first", command.startsWith("mkdir -p"))
+    }
+
+    @Test
+    fun `NFS mount always passes nolock`() {
+        // rclone's NFS server has no NLM lock manager. A client that negotiates locking stalls on
+        // the first open, so this option is load-bearing rather than cosmetic.
+        assertTrue("nolock", "nolock" in ClientConnectionHelper.nfsMountOptions())
+        assertTrue("nolock" in ClientConnectionHelper.nfsMountOptions(readOnly = true))
+    }
+
+    @Test
+    fun `NFS mount omits ro unless the server itself is read-only`() {
+        // Hard-coding ro would make a read-write server look unwritable with no explanation.
+        assertFalse("ro" in ClientConnectionHelper.nfsMountOptions(readOnly = false))
+        assertTrue("ro" in ClientConnectionHelper.nfsMountOptions(readOnly = true))
+    }
+
+    @Test
+    fun `read-only NFS server produces a read-only mount command`() {
+        val details = ClientConnectionHelper.forLocal(
+            nfsConfig.copy(readOnly = true),
+            "192.168.1.42",
+        )!!
+
+        assertTrue(details.command.contains(",nolock,ro "))
+    }
+
+    @Test
+    fun `NFS mount point lives under the home directory so no root is needed`() {
+        // /mnt is root-only on several distros and absent on ostree systems; $HOME always works
+        // and keeps the mount removable by the same unprivileged user.
+        assertEquals("~/nfs_share", ClientConnectionHelper.NFS_MOUNT_POINT)
+        assertFalse(ClientConnectionHelper.buildNfsMountCommand("10.0.0.9").contains("sudo"))
+    }
+
+    @Test
+    fun `NFS never advertises a password even when one is configured`() {
+        // Switching protocols clears the password, but a stale value must never leak into a
+        // protocol that has no way to enforce it.
+        val details = ClientConnectionHelper.forLocal(
+            nfsConfig.copy(userName = "mux", password = "plain-secret"),
+            "192.168.1.42",
+        )!!
+
+        assertEquals("192.168.1.42:/", details.url)
+        assertNull(details.userName)
+        assertNull(details.password)
+        assertFalse(details.isAuthenticated)
+    }
+
+    @Test
+    fun `NFS is never tunnelled because it has no authentication`() {
+        // A public URL for an unauthenticated read-write export would expose the whole device.
+        assertNull(ClientConnectionHelper.forTuna(nfsConfig, tunaEndpoint))
+        assertNull(ClientConnectionHelper.preferred(nfsConfig, null, tunaEndpoint))
+    }
+
+    @Test
+    fun `NFS still exposes the local route when no tunnel exists`() {
+        val details = ClientConnectionHelper.preferred(nfsConfig, "10.0.0.5", tunaEndpoint)!!
+
+        assertEquals(ConnectionRoute.Local("10.0.0.5"), details.route)
+    }
+
+    @Test
+    fun `other protocols keep the rclone command label`() {
+        val details = ClientConnectionHelper.forLocal(webdavConfig, "192.168.1.42")!!
+
+        assertFalse(details.isMountCommand)
+        assertTrue(details.command.startsWith("rclone copy"))
     }
 
     /** The obscured password the command embedded, for assertions that must ignore its randomness. */

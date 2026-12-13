@@ -43,7 +43,8 @@ fun ProcessStatusCard(
     subtitle: String? = null,
     onStartClick: () -> Unit,
     onStopClick: () -> Unit,
-    modifier: Modifier = Modifier
+    isStartEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
     val muxColors = MaterialTheme.muxColors
@@ -141,7 +142,7 @@ fun ProcessStatusCard(
                         Text(stringResource(R.string.action_stop_process))
                     }
                 } else {
-                    Button(onClick = onStartClick) {
+                    Button(onClick = onStartClick, enabled = isStartEnabled) {
                         Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(spacing.iconGap))
                         Text(stringResource(R.string.action_start_process))

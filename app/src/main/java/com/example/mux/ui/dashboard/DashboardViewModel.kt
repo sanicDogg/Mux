@@ -284,12 +284,19 @@ class DashboardViewModel(
     fun startTuna() {
         viewModelScope.launch {
             val config = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
+            val tunnel = rcloneProcessController.tunnelConfig(config)
+            if (tunnel == null) {
+                // NFS is unauthenticated: a public URL would expose the storage read-write.
+                _statusMessage.value = TUNNEL_UNAVAILABLE_MESSAGE.format(config.protocol.label)
+                return@launch
+            }
+
             serverHost.start(ProcessTag.TUNA)
             serverHost.clearRestartRequired()
-            val result = tunaProcessController.startTunnel(rcloneProcessController.tunnelConfig(config))
+            val result = tunaProcessController.startTunnel(tunnel)
             _statusMessage.value = result.fold(
                 onSuccess = {
-                    "Tuna tunnel started: ${config.protocol.tunnelProtocol.value} ${config.port}."
+                    "Tuna tunnel started: ${tunnel.protocol.value} ${config.port}."
                 },
                 onFailure = {
                     serverHost.stop(ProcessTag.TUNA)
@@ -356,6 +363,11 @@ class DashboardViewModel(
     }
 
     companion object {
+        internal const val TUNNEL_UNAVAILABLE_MESSAGE =
+            "%s cannot be tunnelled: it has no authentication, so a public URL would expose " +
+                "your storage to anyone who has the link. Use WebDAV, SFTP or HTTP to connect " +
+                "from outside your network."
+
         internal const val LOCAL_NETWORK_DENIED_MESSAGE =
             "Cannot start the file server: local network access is denied. On Android 17+ this " +
                 "permission is required to accept incoming connections — without it, clients " +

@@ -189,12 +189,14 @@ fun DashboardContent(
                 config.port,
             )
         }
-        val tunaSubtitle = if (config == null) {
-            stringResource(R.string.dashboard_tuna_subtitle_stopped)
-        } else {
-            stringResource(
+        val transport = protocol.tunnelProtocol
+        val tunaSubtitle = when {
+            config == null -> stringResource(R.string.dashboard_tuna_subtitle_stopped)
+            // NFS is unauthenticated, so there is no tunnel to describe.
+            transport == null -> stringResource(R.string.dashboard_tuna_subtitle_unavailable)
+            else -> stringResource(
                 R.string.dashboard_tuna_subtitle_running,
-                protocol.tunnelProtocol.value,
+                transport.value,
                 config.port,
             )
         }
@@ -215,6 +217,7 @@ fun DashboardContent(
                     subtitle = tunaSubtitle,
                     onStartClick = onStartTuna,
                     onStopClick = onStopTuna,
+                    isStartEnabled = transport != null,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -232,7 +235,8 @@ fun DashboardContent(
                     status = tunaStatus,
                     subtitle = tunaSubtitle,
                     onStartClick = onStartTuna,
-                    onStopClick = onStopTuna
+                    onStopClick = onStopTuna,
+                    isStartEnabled = transport != null
                 )
             }
         }

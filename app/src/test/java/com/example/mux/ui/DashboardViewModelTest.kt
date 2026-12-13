@@ -296,7 +296,7 @@ class DashboardViewModelTest {
 
         assertEquals(1, connections.size)
         assertEquals("http://192.168.1.42:8080", connections.single().url)
-        assertTrue(connections.single().rcloneCommand.contains("--transfers=8"))
+        assertTrue(connections.single().command.contains("--transfers=8"))
         collectJob.cancel()
     }
 
@@ -357,6 +357,74 @@ class DashboardViewModelTest {
         assertNull(viewModel.uiState.value.tunaEndpoint)
         assertFalse(
             viewModel.uiState.value.connections.any { it.route is ConnectionRoute.Tuna },
+        )
+        collectJob.cancel()
+    }
+
+    // --- NFS ----------------------------------------------------------------------------
+
+    @Test
+    fun testSelectingNfsUsesTheNfsPortAndItsOwnBackend() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectProtocol(ServerProtocol.NFS)
+
+        val state = viewModel.uiState.value
+        assertEquals(ServerProtocol.NFS, state.activeProtocol)
+        assertEquals(2049, state.config?.port)
+        assertEquals(ServerProtocol.NFS, rcloneConfigManager.loadConfig().protocol)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSelectingNfsOffersAMountCommandRatherThanAnRcloneCopy() = runTest(testDispatcher) {
+        // uiState is `WhileSubscribed`, so the collector must exist before selectProtocol writes.
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectProtocol(ServerProtocol.NFS)
+
+        val connection = viewModel.uiState.value.connections.single()
+
+        assertEquals("192.168.1.42:/", connection.url)
+        assertTrue(connection.isMountCommand)
+        // The mount point has to exist first, so the command mkdirs before mounting.
+        assertTrue(connection.command.contains("mount -t nfs"))
+        assertTrue(connection.command.contains("-o port=2049,mountport=2049"))
+        assertTrue("a client without nolock hangs on its first file open", connection.command.contains(",nolock "))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testNfsNeverAdvertisesATunaRoute() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectProtocol(ServerProtocol.NFS)
+
+        // Even with a live tunnel announcement, NFS must stay off the public route: it cannot
+        // authenticate callers, so exposing it would publish the device's storage.
+        processLogRepository.addLog(
+            ProcessTag.TUNA,
+            LogSource.STDOUT,
+            "Forwarding tcp://quiet-otter.tuna.am:23456 -> 127.0.0.1:2049",
+        )
+
+        assertFalse(
+            viewModel.uiState.value.connections.any { it.route is ConnectionRoute.Tuna },
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testStartingTunaForNfsIsRefusedWithoutSpawningTheTunnel() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectProtocol(ServerProtocol.NFS)
+        viewModel.startTuna()
+
+        assertTrue("the tunnel must not be spawned", serverHost.started.isEmpty())
+        assertEquals(
+            DashboardViewModel.TUNNEL_UNAVAILABLE_MESSAGE.format("NFS"),
+            viewModel.uiState.value.statusMessage,
         )
         collectJob.cancel()
     }

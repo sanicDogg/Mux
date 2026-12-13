@@ -25,21 +25,26 @@ sealed interface ConnectionRoute {
  * Everything a desktop client needs to connect, pre-formatted for the platform's UI.
  *
  * @param url address to paste into Finder's `⌘K`, Explorer's "Map network drive", or a browser.
- * @param rcloneCommand copy-paste CLI command for scripted backups.
+ *   For NFS this is the export path a client mounts, e.g. `192.168.1.42:/`.
+ * @param command copy-paste CLI command: `rclone copy` for the rclone-native backends, and the
+ *   `mount -t nfs` invocation for NFS, which no GUI dialler can reproduce because the port has to
+ *   be passed out of band (rclone serves NFS and MOUNT on the same port, so rpcbind finds nothing).
  * @param userName / [password] credentials to show as separate copyable fields; [password] is
- *   `null` when only an obscured (non-reversible) value is available.
+ *   `null` when only an obscured (non-reversible) value is available, and both stay `null` for
+ *   protocols without authentication.
  * @param summary short subtitle, e.g. `WebDAV · Local Wi-Fi · port 8080`.
  */
 data class ClientConnectionDetails(
     val route: ConnectionRoute,
     val protocol: ServerProtocol,
     val url: String,
-    val rcloneCommand: String,
+    val command: String,
     val userName: String?,
     val password: String?,
     val summary: String,
 ) {
     val isAuthenticated: Boolean get() = userName != null
+    val isMountCommand: Boolean get() = protocol == ServerProtocol.NFS
 }
 
 /**
@@ -67,11 +72,15 @@ object ClientConnectionHelper {
     /** Example source directory in the generated command. */
     private const val SAMPLE_SOURCE = "./PhoneBackup"
 
+    const val NFS_MOUNT_POINT = "~/nfs_share"
+
     fun forLocal(config: RcloneConfig, host: String?): ClientConnectionDetails? =
         host?.takeIf { it.isNotBlank() }?.let { build(ConnectionRoute.Local(it), config) }
 
-    fun forTuna(config: RcloneConfig, endpoint: TunaPublicUrl?): ClientConnectionDetails? =
-        endpoint?.let { build(ConnectionRoute.Tuna(it), config) }
+    fun forTuna(config: RcloneConfig, endpoint: TunaPublicUrl?): ClientConnectionDetails? {
+        if (!config.protocol.isTunnelAvailable) return null
+        return endpoint?.let { build(ConnectionRoute.Tuna(it), config) }
+    }
 
     /** Convenience: the local route wins when it exists, Tuna is the fallback. */
     fun preferred(
@@ -82,7 +91,9 @@ object ClientConnectionHelper {
         forLocal(config, localHost) ?: forTuna(config, tunaEndpoint)
 
     private fun build(route: ConnectionRoute, config: RcloneConfig): ClientConnectionDetails {
-        val userName = config.userName?.takeIf { it.isNotBlank() }
+        val userName = config.userName
+            ?.takeIf { it.isNotBlank() }
+            ?.takeIf { config.protocol.supportsAuthentication }
         val plainPassword = plainPassword(config)
         val baseUrl = baseUrl(route, config)
 
@@ -90,18 +101,32 @@ object ClientConnectionHelper {
             route = route,
             protocol = config.protocol,
             url = withUserInfo(baseUrl, userName, plainPassword),
-            rcloneCommand = buildRcloneCommand(config, baseUrl),
+            command = command(config, baseUrl, config.readOnly),
             userName = userName,
             password = plainPassword,
             summary = "${config.protocol.label} · ${route.label} · port ${config.port}",
         )
     }
 
+    private fun command(config: RcloneConfig, baseUrl: String, readOnly: Boolean): String =
+        when (config.protocol) {
+            ServerProtocol.NFS -> buildNfsMountCommand(
+                host = baseUrl.substringBefore(":"),
+                port = config.port,
+                readOnly = readOnly,
+            )
+
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP, ServerProtocol.SFTP ->
+                buildRcloneCommand(config, baseUrl)
+        }
+
     private fun baseUrl(route: ConnectionRoute, config: RcloneConfig): String = when (route) {
         is ConnectionRoute.Local -> when (config.protocol) {
             // WebDAV and HTTP are both plain HTTP servers; a browser cannot speak sftp://.
             ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://${route.host}:${config.port}"
             ServerProtocol.SFTP -> "sftp://${route.host}:${config.port}"
+            // An NFS export is `host:/` — the port travels in the mount options, not the address.
+            ServerProtocol.NFS -> nfsExport(route.host)
         }
 
         is ConnectionRoute.Tuna -> when (config.protocol) {
@@ -109,8 +134,42 @@ object ClientConnectionHelper {
             ServerProtocol.WEBDAV, ServerProtocol.HTTP -> route.endpoint.url
             // A TCP tunnel just forwards a port; the scheme has to be rebuilt around it.
             ServerProtocol.SFTP -> "sftp://${route.endpoint.authority}"
+            // Unreachable: forTuna() refuses protocols that declare no tunnel mode.
+            ServerProtocol.NFS -> nfsExport(route.endpoint.host)
         }
     }
+
+    private fun nfsExport(host: String): String = "$host:/"
+
+    fun buildNfsMountCommand(
+        host: String,
+        port: Int = ServerProtocol.NFS.defaultPort,
+        readOnly: Boolean = false,
+        mountPoint: String = NFS_MOUNT_POINT,
+    ): String =
+        "mkdir -p $mountPoint\n" +
+            "mount -t nfs -o ${nfsMountOptions(port, readOnly)} " +
+            "${nfsExport(host)} $mountPoint"
+
+    /**
+     * The comma-separated `-o` list for an NFSv3 mount of a `rclone serve nfs` export.
+     *
+     * Extracted so the option set is unit-testable on its own — a missing `nolock` here is the
+     * difference between a mount that works and one that hangs. Option order is stable so the
+     * generated command stays byte-identical between runs.
+     */
+    fun nfsMountOptions(
+        port: Int = ServerProtocol.NFS.defaultPort,
+        readOnly: Boolean = false,
+    ): String = buildList {
+        add("port=$port")
+        add("mountport=$port")
+        add("nfsvers=3")
+        add("tcp")
+        add("resvport")
+        add("nolock")
+        if (readOnly) add("ro")
+    }.joinToString(",")
 
     /** Inlines credentials the way Finder, Explorer and browsers expect them. */
     private fun withUserInfo(url: String, userName: String?, password: String?): String {
@@ -163,8 +222,7 @@ object ClientConnectionHelper {
                 // The http and sftp backends have no `vendor` concept; both take url/host+port.
                 ServerProtocol.HTTP -> add("url='${escapeOption(baseUrl)}'")
 
-                ServerProtocol.SFTP -> {
-                    // The sftp backend has no `url` option; it wants the parts separately.
+                ServerProtocol.SFTP, ServerProtocol.NFS -> {
                     add("host='${escapeOption(baseUrl.substringAfter("://").substringBefore(":"))}'")
                     add("port=${config.port}")
                 }
@@ -185,6 +243,7 @@ object ClientConnectionHelper {
         ServerProtocol.SFTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.reveal(it) }
+        ServerProtocol.NFS -> null
     }
 
     /**
@@ -192,13 +251,14 @@ object ClientConnectionHelper {
      *
      * SFTP already stores the obscured value (rclone refuses plain text there). WebDAV and HTTP
      * store the plain text, so it is obscured here — with rclone's own key, because the client's
-     * `rclone` is what has to decrypt it.
+     * `rclone` is what has to decrypt it. NFS has no password option at all.
      */
     private fun obscuredForBackend(config: RcloneConfig): String? = when (config.protocol) {
         ServerProtocol.SFTP -> config.password?.takeIf { it.isNotBlank() }
         ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.obscure(it) }
+        ServerProtocol.NFS -> null
     }
 
     /** Percent-encodes everything that would otherwise break an inline userinfo section. */

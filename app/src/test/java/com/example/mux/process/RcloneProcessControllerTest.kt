@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -82,6 +83,80 @@ class RcloneProcessControllerTest {
         extraFlags = extraFlags,
     )
 
+    private fun nfsConfig(
+        userName: String? = null,
+        password: String? = null,
+        port: Int = ServerProtocol.NFS.defaultPort,
+        extraFlags: List<String> = emptyList(),
+    ) = RcloneConfig(
+        rootPath = tempFolder.root.absolutePath,
+        protocol = ServerProtocol.NFS,
+        port = port,
+        userName = userName,
+        password = password,
+        extraFlags = extraFlags,
+    )
+
+    // --- NFS backend --------------------------------------------------------------------
+
+    @Test
+    fun `buildCommand produces rclone serve nfs invocation`() {
+        val command = rcloneController.buildCommand(nfsConfig())
+
+        assertEquals("serve", command[1])
+        assertEquals("nfs", command[2])
+        assertEquals(tempFolder.root.absolutePath, command[3])
+        assertEquals(":2049", valueOf(command, "--addr"))
+    }
+
+    @Test
+    fun `buildCommand never emits credential flags for NFS`() {
+        // serve nfs defines no --user/--pass; emitting one aborts before the port is bound.
+        val command = rcloneController.buildCommand(
+            nfsConfig(userName = "mux", password = "plain-secret")
+        )
+
+        assertFalse(command.contains("--user"))
+        assertFalse(command.contains("--pass"))
+        assertFalse("serve nfs has no --no-auth flag either", command.contains("--no-auth"))
+    }
+
+    @Test
+    fun `buildCommand only emits flags serve nfs actually defines`() {
+        val command = rcloneController.buildCommand(nfsConfig())
+
+        // VFS/cache flags are shared with every serve backend, so they must still be present.
+        assertEquals("off", valueOf(command, "--vfs-cache-mode"))
+        assertEquals(configManager.vfsCacheDir.absolutePath, valueOf(command, "--cache-dir"))
+        assertTrue(command.contains("--no-modtime"))
+        assertTrue(command.contains("-v"))
+    }
+
+    @Test
+    fun `NFS honours read-only`() {
+        val command = rcloneController.buildCommand(nfsConfig().copy(readOnly = true))
+
+        assertTrue(command.contains("--read-only"))
+    }
+
+    @Test
+    fun `NFS has no tunnel because it cannot authenticate callers`() {
+        assertNull(
+            "a public URL for an unauthenticated read-write export is a storage leak",
+            rcloneController.tunnelConfig(nfsConfig()),
+        )
+    }
+
+    @Test
+    fun `buildConnectionHint renders a mount command for NFS`() {
+        assertEquals(
+            "mount -t nfs -o " +
+                "port=2049,mountport=2049,nfsvers=3,tcp,resvport,nolock " +
+                "<device-ip>:/ ~/nfs_share",
+            rcloneController.buildConnectionHint(nfsConfig()),
+        )
+    }
+
     // --- HTTP backend -------------------------------------------------------------------
 
     @Test
@@ -131,7 +206,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `HTTP tunnel forwards port 8080 over HTTP`() {
-        val tunnel = rcloneController.tunnelConfig(httpConfig())
+        val tunnel = rcloneController.tunnelConfig(httpConfig())!!
 
         assertEquals(TunnelProtocol.HTTP, tunnel.protocol)
         assertEquals(8080, tunnel.localPort)
@@ -290,7 +365,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `tunnelConfig forwards the WebDAV port over HTTP`() {
-        val tunnel = rcloneController.tunnelConfig(webdavConfig())
+        val tunnel = rcloneController.tunnelConfig(webdavConfig())!!
 
         assertEquals(TunnelProtocol.HTTP, tunnel.protocol)
         assertEquals(8080, tunnel.localPort)
@@ -301,7 +376,7 @@ class RcloneProcessControllerTest {
     fun `tunnelConfig forwards the SFTP port over TCP`() {
         val tunnel = rcloneController.tunnelConfig(
             RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        )
+        )!!
 
         assertEquals(TunnelProtocol.TCP, tunnel.protocol)
         assertEquals(2022, tunnel.localPort)
@@ -311,7 +386,7 @@ class RcloneProcessControllerTest {
     fun `tunnelConfig follows a custom port and subdomain`() {
         val tunnel = rcloneController.tunnelConfig(
             webdavConfig(port = 9000).copy(tunnelSubdomain = "my-mux")
-        )
+        )!!
 
         assertEquals(9000, tunnel.localPort)
         assertEquals("my-mux", tunnel.subdomain)

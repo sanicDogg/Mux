@@ -77,11 +77,19 @@ fun ServerSetupCard(
                 }
             }
 
-            CredentialsRow(
-                config = config,
-                onGenerateCredentials = onGenerateCredentials,
-                onClearCredentials = onClearCredentials,
-            )
+            if (config.protocol.supportsAuthentication) {
+                CredentialsRow(
+                    config = config,
+                    onGenerateCredentials = onGenerateCredentials,
+                    onClearCredentials = onClearCredentials,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.credentials_unsupported),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -98,6 +106,7 @@ private fun ProtocolOption(
         ServerProtocol.WEBDAV -> stringResource(R.string.protocol_webdav_desc)
         ServerProtocol.HTTP -> stringResource(R.string.protocol_http_desc)
         ServerProtocol.SFTP -> stringResource(R.string.protocol_sftp_desc)
+        ServerProtocol.NFS -> stringResource(R.string.protocol_nfs_desc)
     }
 
     // The whole row is the touch target, so it stays comfortable at any font scale.
@@ -119,7 +128,7 @@ private fun ProtocolOption(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "${protocol.label} · ${protocol.tunnelProtocol.value} ${protocol.defaultPort}",
+                text = protocolTagline(protocol),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -129,6 +138,21 @@ private fun ProtocolOption(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * `NFS · tcp 2049` for tunnelled protocols, `NFS · 2049` for ones that cannot be tunnelled.
+ *
+ * Only advertising the port is the honest label for NFS: there is no Tuna transport behind it.
+ */
+@Composable
+private fun protocolTagline(protocol: ServerProtocol): String {
+    val transport = protocol.tunnelProtocol?.value
+    return if (transport == null) {
+        "${protocol.label} · ${protocol.defaultPort}"
+    } else {
+        "${protocol.label} · $transport ${protocol.defaultPort}"
     }
 }
 
@@ -172,8 +196,8 @@ private fun CredentialsRow(
     }
 }
 
+@Preview(name = "NFS — no authentication", showBackground = true, widthDp = 420)
 @Preview(name = "WebDAV with credentials", showBackground = true, widthDp = 420)
-@Preview(name = "SFTP passwordless", showBackground = true, widthDp = 420)
 @Composable
 private fun ServerSetupCardPreview() {
     MuxTheme(dynamicColor = false) {
@@ -184,9 +208,7 @@ private fun ServerSetupCardPreview() {
             ServerSetupCard(
                 config = RcloneConfig(
                     rootPath = "/storage/emulated/0",
-                    protocol = ServerProtocol.WEBDAV,
-                    userName = "mux",
-                    password = "secret",
+                    protocol = ServerProtocol.NFS,
                 ),
                 isServerRunning = false,
                 onProtocolSelected = {},
@@ -196,7 +218,9 @@ private fun ServerSetupCardPreview() {
             ServerSetupCard(
                 config = RcloneConfig(
                     rootPath = "/storage/emulated/0",
-                    protocol = ServerProtocol.SFTP,
+                    protocol = ServerProtocol.WEBDAV,
+                    userName = "mux",
+                    password = "secret",
                 ),
                 isServerRunning = true,
                 onProtocolSelected = {},

@@ -43,7 +43,7 @@ class RcloneProcessController(
 
             val userName = config.userName?.takeIf { it.isNotBlank() }
             val password = config.password?.takeIf { it.isNotBlank() }
-            if (userName != null && password != null) {
+            if (protocol.supportsAuthentication && userName != null && password != null) {
                 add(USER_FLAG)
                 add(userName)
                 add(PASS_FLAG)
@@ -83,17 +83,14 @@ class RcloneProcessController(
         }
     }
 
-    /**
-     * The Tuna tunnel that actually reaches this server.
-     *
-     * Port *and* mode are derived from the protocol, so the tunnel can never forward to a
-     * different port than the server bound: `http 8080` for WebDAV/HTTP, `tcp 2022` for SFTP.
-     */
-    fun tunnelConfig(config: RcloneConfig = configManager.loadConfig()): TunaConfig = TunaConfig(
-        localPort = config.port,
-        protocol = config.protocol.tunnelProtocol,
-        subdomain = config.tunnelSubdomain,
-    )
+    fun tunnelConfig(config: RcloneConfig = configManager.loadConfig()): TunaConfig? {
+        val tunnelProtocol = config.protocol.tunnelProtocol ?: return null
+        return TunaConfig(
+            localPort = config.port,
+            protocol = tunnelProtocol,
+            subdomain = config.tunnelSubdomain,
+        )
+    }
 
     suspend fun startServer(config: RcloneConfig = configManager.loadConfig()): Result<ProcessStatus> {
         if (!configManager.validateConfig(config)) {
@@ -126,6 +123,9 @@ class RcloneProcessController(
         when (config.protocol) {
             ServerProtocol.SFTP -> "sftp -P ${config.port} ${config.userName ?: "Anonymous"}@<device-ip>"
             ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://<device-ip>:${config.port}"
+            ServerProtocol.NFS -> "mount -t nfs -o " +
+                "${ClientConnectionHelper.nfsMountOptions(config.port, config.readOnly)} " +
+                "<device-ip>:/ ${ClientConnectionHelper.NFS_MOUNT_POINT}"
         }
 
     private fun hasFlag(flag: String, flags: List<String>): Boolean =
