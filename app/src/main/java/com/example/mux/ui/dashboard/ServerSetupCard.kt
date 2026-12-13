@@ -60,21 +60,22 @@ fun ServerSetupCard(
                 .padding(spacing.contentPadding),
             verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
-            Text(
-                text = stringResource(R.string.protocol_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SectionHeader(
+                title = stringResource(R.string.rclone_protocol_title),
+                subtitle = stringResource(R.string.rclone_protocol_subtitle),
             )
 
             Column(modifier = Modifier.selectableGroup()) {
-                ServerProtocol.entries.forEach { protocol ->
-                    ProtocolOption(
-                        protocol = protocol,
-                        selected = config.protocol == protocol,
-                        enabled = !isServerRunning,
-                        onClick = { onProtocolSelected(protocol) },
-                    )
-                }
+                ServerProtocol.entries
+                    .filterNot { it.isRsyncDaemon }
+                    .forEach { protocol ->
+                        ProtocolOption(
+                            protocol = protocol,
+                            selected = config.protocol == protocol,
+                            enabled = !isServerRunning,
+                            onClick = { onProtocolSelected(protocol) },
+                        )
+                    }
             }
 
             if (config.protocol.supportsAuthentication) {
@@ -107,6 +108,7 @@ private fun ProtocolOption(
         ServerProtocol.HTTP -> stringResource(R.string.protocol_http_desc)
         ServerProtocol.SFTP -> stringResource(R.string.protocol_sftp_desc)
         ServerProtocol.NFS -> stringResource(R.string.protocol_nfs_desc)
+        ServerProtocol.RSYNC -> stringResource(R.string.protocol_rsync_desc)
     }
 
     // The whole row is the touch target, so it stays comfortable at any font scale.

@@ -17,6 +17,7 @@ import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.rclone.ServerCredentialsGenerator
 import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.repository.ProcessLogRepository
+import com.example.mux.process.rsync.RsyncDaemonController
 import com.example.mux.process.tuna.TunaProcessController
 import com.example.mux.process.tuna.TunaPublicUrl
 import com.example.mux.service.LocalAddressResolver
@@ -38,15 +39,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class LogSourceFilter { ALL, STDOUT, STDERR }
-enum class LogTagFilter { ALL, RCLONE, TUNA }
+enum class LogTagFilter { ALL, RCLONE, RSYNC, TUNA }
 
 data class DashboardUiState(
     val rcloneStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
+    val rsyncStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
     val tunaStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
     val config: RcloneConfig? = null,
     val localHost: String? = null,
     val tunaEndpoint: TunaPublicUrl? = null,
+    /** Route to the rclone file server, e.g. a WebDAV URL. */
     val connections: List<ClientConnectionDetails> = emptyList(),
+    val rsyncConnections: List<ClientConnectionDetails> = emptyList(),
     val sourceFilter: LogSourceFilter = LogSourceFilter.ALL,
     val tagFilter: LogTagFilter = LogTagFilter.ALL,
     val isAutoScrollEnabled: Boolean = true,
@@ -55,12 +59,19 @@ data class DashboardUiState(
     val isRestartRequired: Boolean = false,
 ) {
     val activeProtocol: ServerProtocol get() = config?.protocol ?: ServerProtocol.SFTP
-    val isRunning: Boolean get() = rcloneStatus.isRunning
+
+    /** `true` when either server is up, so the dashboard can pick a sensible default. */
+    val isAnyServerRunning: Boolean get() = rcloneStatus.isRunning || rsyncStatus.isRunning
+
+    /** `true` when the Tuna tunnel can reach a running server. */
+    val isTunnelUseful: Boolean
+        get() = rcloneStatus.isRunning || rsyncStatus.isRunning
 }
 
 class DashboardViewModel(
     private val nativeProcessManager: NativeProcessManager,
     private val rcloneProcessController: RcloneProcessController,
+    private val rsyncDaemonController: RsyncDaemonController,
     private val tunaProcessController: TunaProcessController,
     private val configManager: RcloneConfigManager,
     private val processLogRepository: ProcessLogRepository,
@@ -93,6 +104,7 @@ class DashboardViewModel(
 
     private data class ServerStatuses(
         val rclone: ProcessStatus,
+        val rsync: ProcessStatus,
         val tuna: ProcessStatus,
     )
 
@@ -108,6 +120,8 @@ class DashboardViewModel(
             ServerStatuses(
                 rclone = statuses[ProcessTag.RCLONE]
                     ?: ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
+                rsync = statuses[ProcessTag.RSYNC]
+                    ?: ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
                 tuna = statuses[ProcessTag.TUNA]
                     ?: ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
             )
@@ -145,6 +159,7 @@ class DashboardViewModel(
 
             return DashboardUiState(
                 rcloneStatus = statuses.rclone,
+                rsyncStatus = statuses.rsync,
                 tunaStatus = statuses.tuna,
                 config = config,
                 localHost = localHost,
@@ -153,6 +168,13 @@ class DashboardViewModel(
                     listOfNotNull(
                         ClientConnectionHelper.forLocal(resolved, localHost),
                         ClientConnectionHelper.forTuna(resolved, tunaEndpoint),
+                    )
+                }.orEmpty(),
+                rsyncConnections = config?.let { resolved ->
+                    val forRsync = resolved.asRsyncConfig
+                    listOfNotNull(
+                        ClientConnectionHelper.forLocal(forRsync, localHost),
+                        ClientConnectionHelper.forTuna(forRsync, tunaEndpoint),
                     )
                 }.orEmpty(),
                 sourceFilter = filters.source,
@@ -178,6 +200,7 @@ class DashboardViewModel(
             val matchTag = when (tagFilter) {
                 LogTagFilter.ALL -> true
                 LogTagFilter.RCLONE -> entry.processTag == ProcessTag.RCLONE
+                LogTagFilter.RSYNC -> entry.processTag == ProcessTag.RSYNC
                 LogTagFilter.TUNA -> entry.processTag == ProcessTag.TUNA
             }
             matchSource && matchTag
@@ -189,13 +212,15 @@ class DashboardViewModel(
     )
 
     /**
-     * Switches between SFTP and WebDAV.
+     * Switches the rclone file server's protocol.
      *
-     * Both protocols share one port and one binary, so a live server is restarted with the new
-     * argv instead of being left running against the old one.
+     * Every rclone backend shares one port and one binary, so a live server is restarted with the
+     * new argv instead of being left running against the old one.
      */
     fun selectProtocol(protocol: ServerProtocol) {
         viewModelScope.launch {
+            if (protocol.isRsyncDaemon) return@launch
+
             val wasRunning = rcloneProcessController.isServerRunning()
             if (wasRunning) {
                 rcloneProcessController.stopServer()
@@ -207,7 +232,7 @@ class DashboardViewModel(
             _statusMessage.value = if (wasRunning) {
                 "Server stopped: ${protocol.label} needs a restart."
             } else {
-                "Switched to ${protocol.label} on port ${updated.port}."
+                "Switched to ${protocol.label} on port ${updated.listeningPort}."
             }
         }
     }
@@ -263,7 +288,9 @@ class DashboardViewModel(
             serverHost.clearRestartRequired()
             val result = rcloneProcessController.startServer(config)
             _statusMessage.value = result.fold(
-                onSuccess = { "${config.protocol.label} server started on port ${config.port}." },
+                onSuccess = {
+                    "${config.protocol.label} server started on port ${config.listeningPort}."
+                },
                 onFailure = {
                     serverHost.stop(ProcessTag.RCLONE)
                     "Failed to start ${config.protocol.label} server: ${it.message}"
@@ -277,14 +304,109 @@ class DashboardViewModel(
         viewModelScope.launch {
             val success = rcloneProcessController.stopServer()
             serverHost.stop(ProcessTag.RCLONE)
-            _statusMessage.value = if (success) "Server stopped." else "Failed to stop server"
+            _statusMessage.value = if (success) "File server stopped." else "Failed to stop server"
         }
+    }
+
+    fun startRsync() {
+        viewModelScope.launch {
+            if (!isLocalNetworkGranted()) {
+                processLogRepository.addLog(
+                    ProcessTag.RSYNC,
+                    LogSource.STDERR,
+                    "[SYSTEM] Refusing to start the rsync daemon: local network access is denied, " +
+                        "so inbound connections would be silently dropped by the platform.",
+                )
+                _statusMessage.value = LOCAL_NETWORK_DENIED_MESSAGE
+                return@launch
+            }
+
+            val config = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
+            serverHost.start(ProcessTag.RSYNC)
+            serverHost.clearRestartRequired()
+            val result = rsyncDaemonController.startDaemon(config)
+            _statusMessage.value = result.fold(
+                onSuccess = {
+                    "rsync daemon started on port ${ServerProtocol.RSYNC.daemonPort}."
+                },
+                onFailure = {
+                    serverHost.stop(ProcessTag.RSYNC)
+                    "Failed to start rsync daemon: ${it.message}"
+                },
+            )
+            refreshLocalHost()
+        }
+    }
+
+    fun stopRsync() {
+        viewModelScope.launch {
+            val success = rsyncDaemonController.stopDaemon()
+            serverHost.stop(ProcessTag.RSYNC)
+            _statusMessage.value = if (success) "rsync daemon stopped." else "Failed to stop rsync daemon"
+        }
+    }
+
+    /** Regenerates the rsync daemon's own credential pair (plaintext, unlike rclone's). */
+    fun generateRsyncCredentials() {
+        viewModelScope.launch {
+            val credentials = ServerCredentialsGenerator.generate()
+            val updated = withContext(ioDispatcher) {
+                configManager.updateRsyncCredentials(credentials.userName, credentials.password)
+            }
+            _config.value = updated
+
+            if (rsyncDaemonController.isDaemonRunning()) {
+                restartRsync(updated)
+            } else {
+                _statusMessage.value = "rsync credentials generated."
+            }
+        }
+    }
+
+    fun clearRsyncCredentials() {
+        viewModelScope.launch {
+            val updated = withContext(ioDispatcher) { configManager.updateRsyncCredentials(null, null) }
+            _config.value = updated
+            if (rsyncDaemonController.isDaemonRunning()) {
+                restartRsync(updated)
+            } else {
+                _statusMessage.value = "rsync daemon is now anonymous."
+            }
+        }
+    }
+
+    fun setRsyncModuleName(name: String) {
+        viewModelScope.launch {
+            val updated = withContext(ioDispatcher) { configManager.updateRsyncModuleName(name) }
+            _config.value = updated
+            if (rsyncDaemonController.isDaemonRunning()) {
+                restartRsync(updated)
+            } else {
+                _statusMessage.value = "rsync module renamed to \"${updated.rsync.safeModuleName}\"."
+            }
+        }
+    }
+
+    private suspend fun restartRsync(config: RcloneConfig) {
+        rsyncDaemonController.stopDaemon()
+        serverHost.start(ProcessTag.RSYNC)
+        val result = rsyncDaemonController.startDaemon(config)
+        _statusMessage.value = result.fold(
+            onSuccess = { "Restarted rsync daemon with the new credentials." },
+            onFailure = {
+                serverHost.stop(ProcessTag.RSYNC)
+                "Failed to restart rsync daemon: ${it.message}"
+            },
+        )
     }
 
     fun startTuna() {
         viewModelScope.launch {
             val config = _config.value ?: withContext(ioDispatcher) { configManager.loadConfig() }
             val tunnel = rcloneProcessController.tunnelConfig(config)
+                ?: rsyncDaemonController.tunnelConfig(config).takeIf {
+                    rsyncDaemonController.isDaemonRunning()
+                }
             if (tunnel == null) {
                 // NFS is unauthenticated: a public URL would expose the storage read-write.
                 _statusMessage.value = TUNNEL_UNAVAILABLE_MESSAGE.format(config.protocol.label)
@@ -349,6 +471,7 @@ class DashboardViewModel(
     private fun activeProtocol(): ServerProtocol =
         _config.value?.protocol ?: ServerProtocol.SFTP
 
+    /** Restarts the rclone file server after a credential change. */
     private suspend fun restartServer(config: RcloneConfig) {
         rcloneProcessController.stopServer()
         serverHost.start(ProcessTag.RCLONE)
@@ -383,6 +506,7 @@ class DashboardViewModel(
             return DashboardViewModel(
                 nativeProcessManager = app.nativeProcessManager,
                 rcloneProcessController = app.rcloneProcessController,
+                rsyncDaemonController = app.rsyncDaemonController,
                 tunaProcessController = app.tunaProcessController,
                 configManager = app.rcloneConfigManager,
                 processLogRepository = app.processLogRepository,

@@ -79,9 +79,11 @@ fun DashboardScreen(
 
     DashboardContent(
         rcloneStatus = state.rcloneStatus,
+        rsyncStatus = state.rsyncStatus,
         tunaStatus = state.tunaStatus,
         config = state.config,
         connections = state.connections,
+        rsyncConnections = state.rsyncConnections,
         isRestartRequired = state.isRestartRequired,
         isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
         onLocalNetworkGranted = { isLocalNetworkGranted = true },
@@ -94,6 +96,11 @@ fun DashboardScreen(
         isAutoScrollEnabled = state.isAutoScrollEnabled,
         onStartRclone = { viewModel.startRclone() },
         onStopRclone = { viewModel.stopRclone() },
+        onStartRsync = { viewModel.startRsync() },
+        onStopRsync = { viewModel.stopRsync() },
+        onRsyncModuleNameChanged = { viewModel.setRsyncModuleName(it) },
+        onGenerateRsyncCredentials = { viewModel.generateRsyncCredentials() },
+        onClearRsyncCredentials = { viewModel.clearRsyncCredentials() },
         onStartTuna = { viewModel.startTuna() },
         onStopTuna = { viewModel.stopTuna() },
         onProtocolSelected = { viewModel.selectProtocol(it) },
@@ -119,8 +126,10 @@ fun DashboardScreen(
 fun DashboardContent(
     rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
+    rsyncStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
     config: RcloneConfig? = null,
     connections: List<ClientConnectionDetails> = emptyList(),
+    rsyncConnections: List<ClientConnectionDetails> = emptyList(),
     isRestartRequired: Boolean = false,
     isLocalNetworkDenied: Boolean = false,
     onLocalNetworkGranted: () -> Unit = {},
@@ -133,11 +142,16 @@ fun DashboardContent(
     isAutoScrollEnabled: Boolean,
     onStartRclone: () -> Unit,
     onStopRclone: () -> Unit,
+    onStartRsync: () -> Unit = {},
+    onStopRsync: () -> Unit = {},
     onStartTuna: () -> Unit,
     onStopTuna: () -> Unit,
     onProtocolSelected: (ServerProtocol) -> Unit = {},
     onGenerateCredentials: () -> Unit = {},
     onClearCredentials: () -> Unit = {},
+    onRsyncModuleNameChanged: (String) -> Unit = {},
+    onGenerateRsyncCredentials: () -> Unit = {},
+    onClearRsyncCredentials: () -> Unit = {},
     onSourceFilterSelected: (LogSourceFilter) -> Unit,
     onTagFilterSelected: (LogTagFilter) -> Unit,
     onToggleAutoScroll: () -> Unit,
@@ -179,6 +193,8 @@ fun DashboardContent(
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
         val useTwoColumns = windowSizeClass.isWidthAtLeastBreakpoint(600)
         val protocol = config?.protocol ?: ServerProtocol.SFTP
+        // rsync settings live on the same config object but drive their own card.
+        val rsyncConfig = config
 
         val serverSubtitle = if (config == null) {
             stringResource(R.string.dashboard_file_server_subtitle_stopped)
@@ -186,20 +202,36 @@ fun DashboardContent(
             stringResource(
                 R.string.dashboard_file_server_subtitle_running,
                 protocol.backend,
-                config.port,
+                config.listeningPort,
             )
         }
-        val transport = protocol.tunnelProtocol
+        val rsyncSubtitle = if (rsyncConfig == null) {
+            stringResource(R.string.dashboard_rsync_subtitle_stopped)
+        } else {
+            stringResource(
+                R.string.dashboard_rsync_subtitle_running,
+                ServerProtocol.RSYNC.daemonPort,
+            )
+        }
+
+        val rcloneTransport = protocol.tunnelProtocol
         val tunaSubtitle = when {
+            rcloneTransport != null -> stringResource(
+                R.string.dashboard_tuna_subtitle_running,
+                rcloneTransport.value,
+                config?.listeningPort ?: protocol.defaultPort,
+            )
+            rsyncStatus.isRunning -> stringResource(
+                R.string.dashboard_tuna_subtitle_running,
+                ServerProtocol.RSYNC.tunnelProtocol?.value.orEmpty(),
+                ServerProtocol.RSYNC.daemonPort,
+            )
             config == null -> stringResource(R.string.dashboard_tuna_subtitle_stopped)
             // NFS is unauthenticated, so there is no tunnel to describe.
-            transport == null -> stringResource(R.string.dashboard_tuna_subtitle_unavailable)
-            else -> stringResource(
-                R.string.dashboard_tuna_subtitle_running,
-                transport.value,
-                config.port,
-            )
+            else -> stringResource(R.string.dashboard_tuna_subtitle_unavailable)
         }
+
+        val isTunnelAvailable = rcloneTransport != null || rsyncStatus.isRunning
 
         if (useTwoColumns) {
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.sectionGap)) {
@@ -212,33 +244,22 @@ fun DashboardContent(
                     modifier = Modifier.weight(1f)
                 )
                 ProcessStatusCard(
-                    title = stringResource(R.string.dashboard_tuna_title),
-                    status = tunaStatus,
-                    subtitle = tunaSubtitle,
-                    onStartClick = onStartTuna,
-                    onStopClick = onStopTuna,
-                    isStartEnabled = transport != null,
+                    title = stringResource(R.string.dashboard_rsync_title),
+                    status = rsyncStatus,
+                    subtitle = rsyncSubtitle,
+                    onStartClick = onStartRsync,
+                    onStopClick = onStopRsync,
                     modifier = Modifier.weight(1f)
                 )
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(spacing.itemGap)) {
-                ProcessStatusCard(
-                    title = stringResource(R.string.dashboard_file_server_title),
-                    status = rcloneStatus,
-                    subtitle = serverSubtitle,
-                    onStartClick = onStartRclone,
-                    onStopClick = onStopRclone
-                )
-                ProcessStatusCard(
-                    title = stringResource(R.string.dashboard_tuna_title),
-                    status = tunaStatus,
-                    subtitle = tunaSubtitle,
-                    onStartClick = onStartTuna,
-                    onStopClick = onStopTuna,
-                    isStartEnabled = transport != null
-                )
-            }
+            ProcessStatusCard(
+                title = stringResource(R.string.dashboard_file_server_title),
+                status = rcloneStatus,
+                subtitle = serverSubtitle,
+                onStartClick = onStartRclone,
+                onStopClick = onStopRclone
+            )
         }
 
         if (config != null) {
@@ -252,8 +273,47 @@ fun DashboardContent(
         }
 
         if (connections.isNotEmpty()) {
-            ConnectionCard(connections = connections)
+            ConnectionCard(
+                connections = connections,
+                title = stringResource(R.string.connection_title),
+            )
         }
+
+        if (!useTwoColumns) {
+            ProcessStatusCard(
+                title = stringResource(R.string.dashboard_rsync_title),
+                status = rsyncStatus,
+                subtitle = rsyncSubtitle,
+                onStartClick = onStartRsync,
+                onStopClick = onStopRsync
+            )
+        }
+
+        if (rsyncConfig != null) {
+            RsyncSetupCard(
+                config = rsyncConfig,
+                isDaemonRunning = rsyncStatus.isRunning,
+                onModuleNameChanged = onRsyncModuleNameChanged,
+                onGenerateCredentials = onGenerateRsyncCredentials,
+                onClearCredentials = onClearRsyncCredentials,
+            )
+        }
+
+        if (rsyncConnections.isNotEmpty()) {
+            ConnectionCard(
+                connections = rsyncConnections,
+                title = stringResource(R.string.connection_title_rsync),
+            )
+        }
+
+        ProcessStatusCard(
+            title = stringResource(R.string.dashboard_tuna_title),
+            status = tunaStatus,
+            subtitle = tunaSubtitle,
+            onStartClick = onStartTuna,
+            onStopClick = onStopTuna,
+            isStartEnabled = isTunnelAvailable,
+        )
 
         ConsoleLogCard(
             logs = logs,
@@ -318,18 +378,20 @@ private fun dashboardPreviewLogs(): List<ProcessLogEntry> = listOf(
 @Composable
 private fun DashboardScreenPreview() {
     MuxTheme(dynamicColor = false) {
+        val previewConfig = RcloneConfig(
+            rootPath = "/storage/emulated/0",
+            protocol = ServerProtocol.WEBDAV,
+        )
         DashboardContent(
             rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
+            rsyncStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = true, pid = 9876),
             tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
-            config = RcloneConfig(
-                rootPath = "/storage/emulated/0",
-                protocol = ServerProtocol.WEBDAV,
-            ),
+            config = previewConfig,
             connections = listOfNotNull(
-                ClientConnectionHelper.forLocal(
-                    RcloneConfig(rootPath = "/storage/emulated/0", protocol = ServerProtocol.WEBDAV),
-                    "192.168.1.42",
-                )
+                ClientConnectionHelper.forLocal(previewConfig, "192.168.1.42")
+            ),
+            rsyncConnections = listOfNotNull(
+                ClientConnectionHelper.forLocal(previewConfig.asRsyncConfig, "192.168.1.42")
             ),
             logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,

@@ -44,7 +44,25 @@ data class ClientConnectionDetails(
     val summary: String,
 ) {
     val isAuthenticated: Boolean get() = userName != null
-    val isMountCommand: Boolean get() = protocol == ServerProtocol.NFS
+
+    val commandLabel: CommandLabel
+        get() = when (protocol) {
+            ServerProtocol.NFS -> CommandLabel.MOUNT
+            ServerProtocol.RSYNC -> CommandLabel.RSYNC
+            ServerProtocol.SFTP, ServerProtocol.WEBDAV, ServerProtocol.HTTP -> CommandLabel.RCLONE
+        }
+}
+
+/** Which tool [ClientConnectionDetails.command] invokes. */
+enum class CommandLabel {
+    /** `rclone copy ...` */
+    RCLONE,
+
+    /** `mount -t nfs ...` */
+    MOUNT,
+
+    /** `rsync -av ...` */
+    RSYNC,
 }
 
 /**
@@ -91,7 +109,7 @@ object ClientConnectionHelper {
         forLocal(config, localHost) ?: forTuna(config, tunaEndpoint)
 
     private fun build(route: ConnectionRoute, config: RcloneConfig): ClientConnectionDetails {
-        val userName = config.userName
+        val userName = if (config.protocol.isRsyncDaemon) config.rsync.userName else config.userName
             ?.takeIf { it.isNotBlank() }
             ?.takeIf { config.protocol.supportsAuthentication }
         val plainPassword = plainPassword(config)
@@ -100,11 +118,15 @@ object ClientConnectionHelper {
         return ClientConnectionDetails(
             route = route,
             protocol = config.protocol,
-            url = withUserInfo(baseUrl, userName, plainPassword),
+            url = if (config.protocol.isRsyncDaemon) {
+                "$baseUrl/${config.rsync.safeModuleName}"
+            } else {
+                withUserInfo(baseUrl, userName, plainPassword)
+            },
             command = command(config, baseUrl),
             userName = userName,
             password = plainPassword,
-            summary = "${config.protocol.label} · ${route.label} · port ${config.port}",
+            summary = "${config.protocol.label} · ${route.label} · port ${config.listeningPort}",
         )
     }
 
@@ -115,9 +137,34 @@ object ClientConnectionHelper {
                 port = config.port,
             )
 
+            ServerProtocol.RSYNC -> buildRsyncCommand(config, baseUrl)
+
             ServerProtocol.WEBDAV, ServerProtocol.HTTP, ServerProtocol.SFTP ->
                 buildRcloneCommand(config, baseUrl)
         }
+
+    /**
+     * A push to the rsync daemon, ready to paste into a shell.
+     *
+     * `--partial --progress` is what makes rsync worth having over WebDAV here: an interrupted
+     * photo sync resumes instead of restarting, and only changed blocks move on the next run.
+     * The trailing slash on `$sampleSource` is deliberately absent so the folder itself is created
+     * inside the module rather than its contents being merged into the module root.
+     */
+    fun buildRsyncCommand(
+        config: RcloneConfig,
+        baseUrl: String,
+        sampleSource: String = SAMPLE_SOURCE,
+    ): String {
+        val userPrefix = config.userName
+            ?.takeIf { it.isNotBlank() && config.protocol.supportsAuthentication }
+            ?.let { "${percentEncode(it)}@" }
+            .orEmpty()
+        val destination = baseUrl.substringAfter("://")
+
+        return "rsync -av --partial --progress $sampleSource " +
+            "rsync://$userPrefix${destination}/${config.rsync.safeModuleName}/"
+    }
 
     private fun baseUrl(route: ConnectionRoute, config: RcloneConfig): String = when (route) {
         is ConnectionRoute.Local -> when (config.protocol) {
@@ -126,6 +173,8 @@ object ClientConnectionHelper {
             ServerProtocol.SFTP -> "sftp://${route.host}:${config.port}"
             // An NFS export is `host:/` — the port travels in the mount options, not the address.
             ServerProtocol.NFS -> nfsExport(route.host)
+            // The daemon's port is the protocol default, never the configured rclone port.
+            ServerProtocol.RSYNC -> "rsync://${route.host}:${config.listeningPort}"
         }
 
         is ConnectionRoute.Tuna -> when (config.protocol) {
@@ -133,6 +182,7 @@ object ClientConnectionHelper {
             ServerProtocol.WEBDAV, ServerProtocol.HTTP -> route.endpoint.url
             // A TCP tunnel just forwards a port; the scheme has to be rebuilt around it.
             ServerProtocol.SFTP -> "sftp://${route.endpoint.authority}"
+            ServerProtocol.RSYNC -> "rsync://${route.endpoint.authority}"
             // Unreachable: forTuna() refuses protocols that declare no tunnel mode.
             ServerProtocol.NFS -> nfsExport(route.endpoint.host)
         }
@@ -220,9 +270,10 @@ object ClientConnectionHelper {
                 // The http and sftp backends have no `vendor` concept; both take url/host+port.
                 ServerProtocol.HTTP -> add("url='${escapeOption(baseUrl)}'")
 
-                ServerProtocol.SFTP, ServerProtocol.NFS -> {
+                // These backends have no `url` option; they take the parts separately.
+                ServerProtocol.SFTP, ServerProtocol.NFS, ServerProtocol.RSYNC -> {
                     add("host='${escapeOption(baseUrl.substringAfter("://").substringBefore(":"))}'")
-                    add("port=${config.port}")
+                    add("port=${config.listeningPort}")
                 }
             }
 
@@ -237,10 +288,15 @@ object ClientConnectionHelper {
 
     /** The password as a human reads it, when it can be recovered. */
     private fun plainPassword(config: RcloneConfig): String? = when (config.protocol) {
-        ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password?.takeIf { it.isNotBlank() }
+        ServerProtocol.RSYNC -> config.rsync.password?.takeIf { it.isNotBlank() }
+
+        ServerProtocol.WEBDAV, ServerProtocol.HTTP ->
+            config.password?.takeIf { it.isNotBlank() }
+
         ServerProtocol.SFTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.reveal(it) }
+
         ServerProtocol.NFS -> null
     }
 
@@ -254,6 +310,9 @@ object ClientConnectionHelper {
     private fun obscuredForBackend(config: RcloneConfig): String? = when (config.protocol) {
         ServerProtocol.SFTP -> config.password?.takeIf { it.isNotBlank() }
         ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ServerCredentialsGenerator.obscure(it) }
+        ServerProtocol.RSYNC -> config.rsync.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.obscure(it) }
         ServerProtocol.NFS -> null

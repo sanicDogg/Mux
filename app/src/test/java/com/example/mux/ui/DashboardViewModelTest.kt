@@ -4,12 +4,14 @@ import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.model.LogSource
 import com.example.mux.process.model.ProcessTag
+import com.example.mux.process.rclone.CommandLabel
 import com.example.mux.process.rclone.ConnectionRoute
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.rclone.ServerCredentialsGenerator
 import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.repository.DefaultProcessLogRepository
+import com.example.mux.process.rsync.RsyncDaemonController
 import com.example.mux.process.tuna.TunaProcessController
 import com.example.mux.service.ServerHost
 import com.example.mux.ui.dashboard.DashboardViewModel
@@ -43,6 +45,7 @@ class DashboardViewModelTest {
     private lateinit var processLogRepository: DefaultProcessLogRepository
     private lateinit var nativeProcessManager: NativeProcessManager
     private lateinit var rcloneProcessController: RcloneProcessController
+    private lateinit var rsyncDaemonController: RsyncDaemonController
     private lateinit var tunaProcessController: TunaProcessController
     private lateinit var rcloneConfigManager: RcloneConfigManager
     private lateinit var viewModel: DashboardViewModel
@@ -90,11 +93,18 @@ class DashboardViewModelTest {
             configManager = rcloneConfigManager,
             logRepository = processLogRepository,
         )
+        rsyncDaemonController = RsyncDaemonController(
+            processManager = nativeProcessManager,
+            binaryManager = binaryManager,
+            configManager = rcloneConfigManager,
+            logRepository = processLogRepository,
+        )
         tunaProcessController = TunaProcessController(nativeProcessManager, binaryManager, processLogRepository)
 
         viewModel = DashboardViewModel(
             nativeProcessManager = nativeProcessManager,
             rcloneProcessController = rcloneProcessController,
+            rsyncDaemonController = rsyncDaemonController,
             tunaProcessController = tunaProcessController,
             configManager = rcloneConfigManager,
             processLogRepository = processLogRepository,
@@ -386,7 +396,7 @@ class DashboardViewModelTest {
         val connection = viewModel.uiState.value.connections.single()
 
         assertEquals("192.168.1.42:/", connection.url)
-        assertTrue(connection.isMountCommand)
+        assertEquals(CommandLabel.MOUNT, connection.commandLabel)
         // The mount point has to exist first, so the command mkdirs before mounting.
         assertTrue(connection.command.contains("mount -t nfs"))
         assertTrue(connection.command.contains("-o port=2049,mountport=2049"))
@@ -426,6 +436,105 @@ class DashboardViewModelTest {
             DashboardViewModel.TUNNEL_UNAVAILABLE_MESSAGE.format("NFS"),
             viewModel.uiState.value.statusMessage,
         )
+        collectJob.cancel()
+    }
+
+    // --- rsync daemon (independent of the file server) ---------------------------------
+
+    @Test
+    fun testRsyncIsNotASelectableFileServerProtocol() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        // rsync has its own card and its own process; routing it through the file server's
+        // protocol selection would point that server at a backend it cannot serve.
+        assertTrue(ServerProtocol.RSYNC.isRsyncDaemon)
+        assertEquals(ProcessTag.RSYNC, ServerProtocol.RSYNC.processTag)
+        assertEquals("the daemon is pinned to the IANA port", 873, ServerProtocol.RSYNC.daemonPort)
+        assertFalse(
+            "the file server's protocol list must not include rsync",
+            ServerProtocol.entries.filterNot { it.isRsyncDaemon }.contains(ServerProtocol.RSYNC),
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSelectingRsyncAsAProtocolIsRejected() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        val before = viewModel.uiState.value.activeProtocol
+
+        viewModel.selectProtocol(ServerProtocol.RSYNC)
+
+        assertEquals("the file server keeps its protocol", before, viewModel.uiState.value.activeProtocol)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testRsyncConnectionDetailsPointAtTheModule() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        val connection = viewModel.uiState.value.rsyncConnections.single()
+
+        assertEquals("rsync://192.168.1.42:873/mux", connection.url)
+        assertEquals(CommandLabel.RSYNC, connection.commandLabel)
+        assertTrue(connection.command.contains("rsync://192.168.1.42:873/mux/"))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testBothConnectionCardsCoexist() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        // Two cards, two URLs: the file server keeps its own protocol, rsync always points at 873.
+        assertEquals("sftp://192.168.1.42:2022", viewModel.uiState.value.connections.single().url)
+        assertEquals("rsync://192.168.1.42:873/mux", viewModel.uiState.value.rsyncConnections.single().url)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testRsyncCredentialsAreIndependentOfTheFileServer() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.generateRsyncCredentials()
+
+        val config = viewModel.uiState.value.config!!
+        // rsync gets its own plain-text pair; the rclone pair stays untouched.
+        assertFalse(config.rsync.isAnonymous)
+        assertTrue("rclone credentials must not be touched", config.isPasswordless)
+        assertTrue(viewModel.uiState.value.rsyncConnections.single().isAuthenticated)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testClearingRsyncCredentialsRestoresTheAnonymousModule() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.generateRsyncCredentials()
+
+        viewModel.clearRsyncCredentials()
+
+        assertTrue(viewModel.uiState.value.config!!.rsync.isAnonymous)
+        assertFalse(viewModel.uiState.value.rsyncConnections.single().isAuthenticated)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testRenamingTheRsyncModuleReflectsInItsConnection() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.setRsyncModuleName("photos")
+
+        assertEquals("photos", viewModel.uiState.value.config!!.rsync.moduleName)
+        assertTrue(viewModel.uiState.value.rsyncConnections.single().url.endsWith("/photos"))
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testStoppingRsyncLeavesTheFileServerAlone() = runTest(testDispatcher) {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.stopRsync()
+
+        // Only the rsync tag may be stopped; the two daemons are independent processes.
+        assertEquals(listOf(ProcessTag.RSYNC), serverHost.stopped)
         collectJob.cancel()
     }
 }

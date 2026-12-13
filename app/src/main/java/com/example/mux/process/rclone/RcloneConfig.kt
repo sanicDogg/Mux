@@ -31,6 +31,8 @@ enum class VfsCacheMode(val value: String) {
  *   [effectiveVfsCacheMode].
  * @param tunnelSubdomain preferred Tuna subdomain, so the public URL is predictable instead of
  *   random. `null` lets Tuna pick.
+ * @param rsync settings for the independent `rsync --daemon`, which runs beside the rclone server
+ *   and therefore cannot share its protocol, port or credentials.
  */
 data class RcloneConfig(
     val rootPath: String,
@@ -41,6 +43,7 @@ data class RcloneConfig(
     val vfsCacheMode: VfsCacheMode = VfsCacheMode.OFF,
     val tunnelSubdomain: String? = null,
     val extraFlags: List<String> = emptyList(),
+    val rsync: RsyncSettings = RsyncSettings(),
 ) {
 
     /**
@@ -55,7 +58,51 @@ data class RcloneConfig(
             ?.takeIf { !vfsCacheMode.hasWrites }
             ?: vfsCacheMode
 
+    val listeningPort: Int
+        get() = if (protocol.isRsyncDaemon) protocol.daemonPort else port
+
+    val asRsyncConfig: RcloneConfig
+        get() = copy(
+            protocol = ServerProtocol.RSYNC,
+            port = ServerProtocol.RSYNC.daemonPort,
+            userName = rsync.userName,
+            password = rsync.password,
+        )
+
     companion object {
         val PORT_RANGE = 1024..65535
+
+        val WELL_KNOWN_DEFAULT_PORTS = ServerProtocol.entries.map { it.defaultPort }.toSet()
+
+        const val DEFAULT_RSYNC_MODULE = "mux"
     }
+}
+
+/**
+ * Settings for the independent `rsync --daemon`.
+ *
+ * Deliberately separate from [RcloneConfig.userName]/[RcloneConfig.password]: those hold a value
+ * encoded for the *rclone* backend (obscured for SFTP, plain for WebDAV), while `rsyncd.conf`
+ * accepts nothing but plain text. Sharing one field would silently hand rclone's obscured blob to
+ * rsync and break every authenticated transfer.
+ *
+ * @param moduleName the `[module]` section in `rsyncd.conf`, and the path segment clients use
+ *   (`rsync://host:873/<module>/`).
+ * @param userName client user name, or `null` for an anonymous module.
+ * @param password plain-text secret stored in a 0600 `rsyncd.secrets` file.
+ */
+data class RsyncSettings(
+    val moduleName: String = RcloneConfig.DEFAULT_RSYNC_MODULE,
+    val userName: String? = null,
+    val password: String? = null,
+) {
+    val safeModuleName: String
+        get() = moduleName
+            .trim()
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+            .takeIf { it.isNotEmpty() }
+            ?: RcloneConfig.DEFAULT_RSYNC_MODULE
+
+    val isAnonymous: Boolean
+        get() = userName.isNullOrBlank() || password.isNullOrBlank()
 }

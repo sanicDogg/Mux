@@ -12,6 +12,7 @@ import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.repository.ProcessLogRepository
+import com.example.mux.process.rsync.RsyncDaemonController
 import com.example.mux.process.tuna.TunaProcessController
 import com.example.mux.service.AppNotificationListenerService
 import com.example.mux.service.DeviceStateEngine
@@ -44,6 +45,15 @@ class MuxApplication : Application() {
 
     val rcloneProcessController: RcloneProcessController by lazy {
         RcloneProcessController(
+            processManager = nativeProcessManager,
+            binaryManager = binaryManager,
+            configManager = rcloneConfigManager,
+            logRepository = processLogRepository,
+        )
+    }
+
+    val rsyncDaemonController: RsyncDaemonController by lazy {
+        RsyncDaemonController(
             processManager = nativeProcessManager,
             binaryManager = binaryManager,
             configManager = rcloneConfigManager,

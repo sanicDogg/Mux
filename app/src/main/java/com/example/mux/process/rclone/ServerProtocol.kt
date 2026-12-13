@@ -1,5 +1,6 @@
 package com.example.mux.process.rclone
 
+import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.tuna.TunnelProtocol
 
 /**
@@ -14,11 +15,26 @@ enum class TransferDirection {
 }
 
 /**
+ * Which binary serves a [ServerProtocol].
+ *
+ * Almost every protocol is an `rclone serve <backend>` backend, which is why they all share one
+ * process, one config file and one command builder. rsync is the exception: rclone has no rsync
+ * backend, so it needs its own daemon, its own `rsyncd.conf` and its own [ProcessTag].
+ */
+enum class ServedBy {
+    /** `rclone serve <backend>`, driven by [RcloneProcessController]. */
+    RCLONE,
+
+    /** The standalone `rsync --daemon`, driven by `RsyncDaemonController`. */
+    RSYNC,
+}
+
+/**
  * A file-transfer protocol Mux can expose the device's storage over.
  *
- * Every value maps 1:1 onto `rclone serve <backend>` ([backend] is the literal argv token), so
- * adding a protocol — e.g. `RSYNC("rsync", 873, TunnelProtocol.TCP)` — automatically updates the
- * command builder, the Tuna tunnel alignment and the client-connection helper.
+ * Most values map 1:1 onto `rclone serve <backend>` ([backend] is the literal argv token), which
+ * keeps the command builder, the Tuna tunnel alignment and the client-connection helper in sync.
+ * [ServedBy.RSYNC] protocols bypass rclone entirely — see [servedBy].
  *
  * @param backend the `rclone serve <backend>` token, which is also rclone's backend name on the
  *   client side (used to build the connection string).
@@ -29,10 +45,12 @@ enum class TransferDirection {
  *   raw TCP (`tuna tcp 2022`).
  * @param label short human-readable name for the UI.
  * @param direction whether a client can write back; decides which way `rclone copy` runs.
- * @param supportsAuthentication whether `rclone serve <backend>` accepts `--user`/`--pass`. When
- *   `false` the credential controls are hidden and the flags are never emitted — rclone aborts
- *   with `unknown flag` before binding the port, so borrowing another backend's flag is a hard
+ * @param supportsAuthentication whether the daemon accepts `--user`/`--pass`. When `false` the
+ *   credential controls are hidden and the flags are never emitted — rclone aborts with
+ *   `unknown flag` before binding the port, so borrowing another backend's flag is a hard
  *   startup failure rather than a no-op.
+ * @param servedBy which binary runs this protocol. Defaults to [ServedBy.RCLONE]; rsync is the
+ *   only protocol that needs a different daemon.
  */
 enum class ServerProtocol(
     val backend: String,
@@ -41,6 +59,7 @@ enum class ServerProtocol(
     val label: String,
     val direction: TransferDirection = TransferDirection.BIDIRECTIONAL,
     val supportsAuthentication: Boolean = true,
+    val servedBy: ServedBy = ServedBy.RCLONE,
 ) {
     /** `rclone serve sftp` — Finder, WinSCP, `sshfs`, `rclone mount`. */
     SFTP(
@@ -89,6 +108,26 @@ enum class ServerProtocol(
         label = "NFS",
         supportsAuthentication = false,
     ),
+
+    /**
+     * `rsync --daemon` — `rsync -av ./PhoneBackup rsync://<device-ip>:873/mux/`, which resumes
+     * interrupted transfers and sends only changed blocks, so it is the cheapest way to sync a
+     * large photo library over Wi-Fi.
+     *
+     * rclone has no rsync backend, so this is served by its own process ([ServedBy.RSYNC]) and
+     * configured through a generated `rsyncd.conf` rather than argv flags. 873 is the IANA rsync
+     * port and is above 1024, so an unprivileged app UID can bind it.
+     *
+     * `[backend]` is `rsync` because that is also rclone's *client-side* backend name, which
+     * keeps `ClientConnectionHelper` able to build a connection string for it.
+     */
+    RSYNC(
+        backend = "rsync",
+        defaultPort = 8873,
+        tunnelProtocol = TunnelProtocol.TCP,
+        label = "rsync",
+        servedBy = ServedBy.RSYNC,
+    ),
     ;
 
     /** `true` when a client can only read, so transfers must be pulled *from* the device. */
@@ -102,6 +141,30 @@ enum class ServerProtocol(
 
     /** `true` when `rclone serve <backend> --pass` expects the obscured form rather than plain. */
     val requiresObscuredServerPassword: Boolean get() = this == SFTP
+
+    /** `true` when this protocol is served by the standalone rsync daemon rather than rclone. */
+    val isRsyncDaemon: Boolean get() = servedBy == ServedBy.RSYNC
+
+    /**
+     * The process that serves this protocol, so callers can start, stop and watch the right one.
+     *
+     * Derived from [servedBy] rather than being a constructor parameter: a protocol cannot be
+     * served by one binary under the other binary's tag.
+     */
+    val processTag: ProcessTag
+        get() = when (servedBy) {
+            ServedBy.RCLONE -> ProcessTag.RCLONE
+            ServedBy.RSYNC -> ProcessTag.RSYNC
+        }
+
+    /**
+     * The port rsync's daemon actually binds.
+     *
+     * A standalone `rsyncd` cannot be told to listen elsewhere without editing the config, so the
+     * daemon is always pinned to the protocol default rather than the configured
+     * `RcloneConfig.port`.
+     */
+    val daemonPort: Int get() = defaultPort
 
     companion object {
         /** Parses a persisted value, falling back to [SFTP] for unknown/legacy input. */

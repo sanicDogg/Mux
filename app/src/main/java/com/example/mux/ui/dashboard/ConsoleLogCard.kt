@@ -179,6 +179,7 @@ fun ConsoleFilterControls(
     val stdoutLabel = stringResource(R.string.filter_stdout)
     val stderrLabel = stringResource(R.string.filter_stderr)
     val rcloneLabel = stringResource(R.string.tag_rclone)
+    val rsyncLabel = stringResource(R.string.tag_rsync)
     val tunaLabel = stringResource(R.string.tag_tuna)
     Column(modifier = modifier.fillMaxWidth()) {
         FilterRow(label = stringResource(R.string.console_source_label)) {
@@ -204,6 +205,7 @@ fun ConsoleFilterControls(
                     when (it) {
                         LogTagFilter.ALL -> allLabel
                         LogTagFilter.RCLONE -> rcloneLabel
+                        LogTagFilter.RSYNC -> rsyncLabel
                         LogTagFilter.TUNA -> tunaLabel
                     }
                 }
@@ -302,6 +304,7 @@ private fun logTextColor(entry: ProcessLogEntry, colors: com.example.mux.ui.them
     entry.message.startsWith("[SYSTEM]") -> colors.terminalSystem
     entry.source == LogSource.STDERR -> colors.terminalError
     entry.processTag == ProcessTag.RCLONE -> colors.terminalRclone
+    entry.processTag == ProcessTag.RSYNC -> colors.terminalRclone
     entry.processTag == ProcessTag.TUNA -> colors.terminalTuna
     else -> colors.terminalText
 }

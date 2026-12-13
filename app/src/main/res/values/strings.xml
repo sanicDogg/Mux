@@ -102,7 +102,11 @@
     <string name="device_state_send_failed">Device state send failed: %1$s</string>
 
     <!-- Dashboard: process cards -->
-    <string name="dashboard_file_server_title">File Server</string>
+    <string name="dashboard_file_server_title">rclone File Server</string>
+    <string name="dashboard_rsync_title">rsync Daemon</string>
+    <string name="dashboard_rsync_subtitle_stopped">Choose a module, then start</string>
+    <!-- Kept short so it does not wrap beside the status badge on a compact screen. -->
+    <string name="dashboard_rsync_subtitle_running">rsync • Port %1$d</string>
     <string name="dashboard_file_server_subtitle_running">rclone serve %1$s • Port %2$d</string>
     <string name="dashboard_file_server_subtitle_stopped">Choose a protocol, then start</string>
     <string name="dashboard_tuna_title">Tuna Tunnel</string>
@@ -112,10 +116,22 @@
 
     <!-- Dashboard: protocol picker + credentials -->
     <string name="protocol_label">Protocol</string>
+    <!-- rclone file server setup card -->
+    <string name="rclone_protocol_title">rclone file server</string>
+    <string name="rclone_protocol_subtitle">Served by the bundled rclone binary.</string>
+    <!-- rsync daemon setup card -->
+    <string name="rsync_setup_title">rsync daemon</string>
+    <string name="rsync_setup_subtitle">A separate process on port 873, independent of the file server.</string>
+    <string name="rsync_module_label">Module name</string>
+    <string name="rsync_module_supporting">Clients connect to rsync://&lt;device-ip&gt;:873/&lt;module&gt;. Letters, digits, - and _ only.</string>
+    <string name="rsync_module_apply">Apply module name</string>
+    <string name="rsync_credentials_none">Anonymous — anyone on your Wi-Fi can sync. Use a trusted network only.</string>
+    <string name="rsync_make_anonymous">Make anonymous</string>
     <string name="protocol_webdav_desc">Fastest for large transfers — Finder ⌘K, Explorer, browsers, rclone.</string>
     <string name="protocol_http_desc">Read-only — browse and stream in any browser, or pull with curl, wget, rclone.</string>
     <string name="protocol_sftp_desc">Classic SFTP — WinSCP, sshfs, rclone mount.</string>
     <string name="protocol_nfs_desc">Network File System — native mount for Linux/macOS.</string>
+    <string name="protocol_rsync_desc">Resumable delta sync — rsync from any Linux, macOS or WSL shell.</string>
     <string name="credentials_generate">Generate password</string>
     <string name="credentials_clear">Passwordless</string>
     <string name="credentials_none">No authentication — use only on a trusted local Wi-Fi.</string>
@@ -124,10 +140,12 @@
 
     <!-- Dashboard: client connection helper -->
     <string name="connection_title">Connect from your computer</string>
+    <string name="connection_title_rsync">Connect to rsync from your computer</string>
     <string name="connection_empty">Start the server to get a connection URL.</string>
     <string name="connection_url_label">URL</string>
     <string name="connection_rclone_label">rclone command</string>
     <string name="connection_mount_label">mount command</string>
+    <string name="connection_rsync_label">rsync command</string>
     <string name="connection_copy">Copy</string>
     <string name="connection_copied">Copied to clipboard</string>
     <string name="connection_clipboard_label">Mux connection details</string>
@@ -152,6 +170,7 @@
     <string name="filter_stdout">STDOUT</string>
     <string name="filter_stderr">STDERR</string>
     <string name="tag_rclone">RCLONE</string>
+    <string name="tag_rsync">RSYNC</string>
     <string name="tag_tuna">TUNA</string>
     <string name="acc_autoscroll">Autoscroll</string>
     <string name="acc_copy_logs">Copy logs</string>

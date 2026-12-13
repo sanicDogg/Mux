@@ -1,8 +1,10 @@
 package com.example.mux.process
 
 import com.example.mux.process.rclone.ClientConnectionHelper
+import com.example.mux.process.rclone.CommandLabel
 import com.example.mux.process.rclone.ConnectionRoute
 import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerCredentialsGenerator
 import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.tuna.TunaPublicUrl
@@ -387,7 +389,7 @@ class ClientConnectionHelperTest {
                 "192.168.1.42:/ ~/nfs_share",
             details.command,
         )
-        assertTrue("the card must label this a mount, not an rclone command", details.isMountCommand)
+        assertEquals("the card must label this a mount, not an rclone command", CommandLabel.MOUNT, details.commandLabel)
     }
 
     @Test
@@ -408,24 +410,11 @@ class ClientConnectionHelperTest {
         // rclone's NFS server has no NLM lock manager. A client that negotiates locking stalls on
         // the first open, so this option is load-bearing rather than cosmetic.
         assertTrue("nolock", "nolock" in ClientConnectionHelper.nfsMountOptions())
-        assertTrue("nolock" in ClientConnectionHelper.nfsMountOptions(readOnly = true))
     }
 
     @Test
-    fun `NFS mount omits ro unless the server itself is read-only`() {
-        // Hard-coding ro would make a read-write server look unwritable with no explanation.
-        assertFalse("ro" in ClientConnectionHelper.nfsMountOptions(readOnly = false))
-        assertTrue("ro" in ClientConnectionHelper.nfsMountOptions(readOnly = true))
-    }
-
-    @Test
-    fun `read-only NFS server produces a read-only mount command`() {
-        val details = ClientConnectionHelper.forLocal(
-            nfsConfig.copy(readOnly = true),
-            "192.168.1.42",
-        )!!
-
-        assertTrue(details.command.contains(",nolock,ro "))
+    fun `NFS mount never passes ro because every protocol is served writable`() {
+        assertFalse(ClientConnectionHelper.nfsMountOptions().split(",").contains("ro"))
     }
 
     @Test
@@ -469,8 +458,79 @@ class ClientConnectionHelperTest {
     fun `other protocols keep the rclone command label`() {
         val details = ClientConnectionHelper.forLocal(webdavConfig, "192.168.1.42")!!
 
-        assertFalse(details.isMountCommand)
+        assertEquals(CommandLabel.RCLONE, details.commandLabel)
         assertTrue(details.command.startsWith("rclone copy"))
+    }
+
+    // --- rsync --------------------------------------------------------------------------
+
+    private val rsyncConfig = RcloneConfig(
+        rootPath = "/storage/emulated/0",
+        protocol = ServerProtocol.RSYNC,
+    )
+
+    @Test
+    fun `local rsync url points at the daemon port and module`() {
+        val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
+
+        assertEquals("rsync://192.168.1.42:873/mux", details.url)
+        assertEquals("rsync · Local Wi-Fi · port 873", details.summary)
+        assertEquals(CommandLabel.RSYNC, details.commandLabel)
+    }
+
+    @Test
+    fun `rsync url uses the daemon port even when a stale rclone port is configured`() {
+        // 8080 would be left over from a previous WebDAV selection; the daemon ignores it.
+        val details = ClientConnectionHelper.forLocal(rsyncConfig.copy(port = 8080), "192.168.1.42")!!
+
+        assertEquals("rsync://192.168.1.42:873/mux", details.url)
+    }
+
+    @Test
+    fun `rsync command pushes to the module and resumes partial transfers`() {
+        val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
+
+        assertEquals(
+            "rsync -av --partial --progress ./PhoneBackup rsync://192.168.1.42:873/mux/",
+            details.command,
+        )
+    }
+
+    @Test
+    fun `rsync command prefixes the user when credentials are configured`() {
+        val details = ClientConnectionHelper.forLocal(
+            rsyncConfig.copy(userName = "mux", password = "plain-secret"),
+            "192.168.1.42",
+        )!!
+
+        assertTrue(details.command.contains("rsync://mux@192.168.1.42:873/mux/"))
+        // rsyncd takes a password on stdin, never in the URL, so the plain text is not inlined.
+        assertFalse(details.url.contains("plain-secret"))
+    }
+
+    @Test
+    fun `rsync module name is reflected in both the url and the command`() {
+        val details = ClientConnectionHelper.forLocal(
+            rsyncConfig.copy(rsync = RsyncSettings(moduleName = "photos")),
+            "10.0.0.5",
+        )!!
+
+        assertTrue(details.command.endsWith("rsync://10.0.0.5:873/photos/"))
+    }
+
+    @Test
+    fun `rsync over a TCP tunnel rebuilds the scheme around the public authority`() {
+        val details = ClientConnectionHelper.forTuna(
+            rsyncConfig,
+            TunaPublicUrl(
+                url = "tcp://quiet-otter.tuna.am:23456",
+                scheme = "tcp",
+                host = "quiet-otter.tuna.am",
+                port = 23456,
+            ),
+        )!!
+
+        assertEquals("rsync://quiet-otter.tuna.am:23456/mux", details.url)
     }
 
     /** The obscured password the command embedded, for assertions that must ignore its randomness. */

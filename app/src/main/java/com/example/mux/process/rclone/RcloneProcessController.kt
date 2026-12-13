@@ -122,6 +122,9 @@ class RcloneProcessController(
             ServerProtocol.NFS -> "mount -t nfs -o " +
                 "${ClientConnectionHelper.nfsMountOptions(config.port)} " +
                 "<device-ip>:/ ${ClientConnectionHelper.NFS_MOUNT_POINT}"
+
+            ServerProtocol.RSYNC -> "rsync://<device-ip>:${ServerProtocol.RSYNC.daemonPort}/" +
+                "${config.rsync.safeModuleName}/"
         }
 
     private fun hasFlag(flag: String, flags: List<String>): Boolean =

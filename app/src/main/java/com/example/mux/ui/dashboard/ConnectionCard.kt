@@ -30,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.mux.R
 import com.example.mux.process.rclone.ClientConnectionDetails
+import com.example.mux.process.rclone.CommandLabel
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
 
@@ -44,6 +45,7 @@ import com.example.mux.ui.theme.spacing
 fun ConnectionCard(
     connections: List<ClientConnectionDetails>,
     modifier: Modifier = Modifier,
+    title: String? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val context = LocalContext.current
@@ -71,7 +73,7 @@ fun ConnectionCard(
             verticalArrangement = Arrangement.spacedBy(spacing.itemGap)
         ) {
             Text(
-                text = stringResource(R.string.connection_title),
+                text = title ?: stringResource(R.string.connection_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -119,10 +121,10 @@ private fun ConnectionBlock(
         )
         CopyableRow(
             label = stringResource(
-                if (connection.isMountCommand) {
-                    R.string.connection_mount_label
-                } else {
-                    R.string.connection_rclone_label
+                when (connection.commandLabel) {
+                    CommandLabel.MOUNT -> R.string.connection_mount_label
+                    CommandLabel.RSYNC -> R.string.connection_rsync_label
+                    CommandLabel.RCLONE -> R.string.connection_rclone_label
                 }
             ),
             value = connection.command,
@@ -171,6 +173,26 @@ private fun CopyableRow(
                 )
             }
         }
+    }
+}
+
+@Preview(name = "rsync push", showBackground = true, widthDp = 420)
+@Composable
+private fun ConnectionCardRsyncPreview() {
+    MuxTheme(dynamicColor = false) {
+        val rsyncConfig = com.example.mux.process.rclone.RcloneConfig(
+            rootPath = "/storage/emulated/0",
+            protocol = com.example.mux.process.rclone.ServerProtocol.RSYNC,
+            userName = "mux",
+            password = "correct-horse-battery",
+        )
+        ConnectionCard(
+            connections = listOfNotNull(
+                com.example.mux.process.rclone.ClientConnectionHelper
+                    .forLocal(rsyncConfig, "192.168.1.42"),
+            ),
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin)
+        )
     }
 }
 
