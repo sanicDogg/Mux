@@ -10,8 +10,11 @@ jobs:
   rclone:
     uses: ./.github/workflows/rclone-android.yml
 
+  rsync:
+    uses: ./.github/workflows/rsync-android.yml
+
   build:
-    needs: rclone
+    needs: [rclone, rsync]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -22,10 +25,19 @@ jobs:
           name: rclone-android
           path: rclone-android-out
 
-      - name: Drop in rclone
+      - uses: actions/download-artifact@v8
+        with:
+          name: rsync-fast-android
+          path: rsync-android-out
+
+      - name: Drop in rclone and rsync
         run: |
           cp rclone-android-out/arm64-v8a/librclone.so app/src/main/jniLibs/arm64-v8a/librclone.so
+          cp rsync-android-out/arm64-v8a/librsync.so app/src/main/jniLibs/arm64-v8a/librsync.so
+          # The checked-in x86_64 copies are shell-script placeholders. The release APK targets
+          # arm64 only, so drop them rather than ship non-executables.
           rm -f app/src/main/jniLibs/x86_64/librclone.so
+          rm -f app/src/main/jniLibs/x86_64/librsync.so
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
