@@ -1,0 +1,69 @@
+name: rclone for Android
+
+# Builds a trimmed rclone as librclone.so and uploads it for the APK workflows.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: rclone tag
+        type: string
+        default: v1.76.1
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: rclone tag
+        type: string
+        default: v1.76.1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Build librclone.so
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch "$REF" https://github.com/rclone/rclone
+          cd rclone
+
+          # Minimal build: local backend only, and only the commands Mux runs.
+          cat > backend/all/all.go <<'GO'
+          package all
+
+          import _ "github.com/rclone/rclone/backend/local"
+          GO
+
+          cat > cmd/all/all.go <<'GO'
+          package all
+
+          import (
+          	_ "github.com/rclone/rclone/cmd"
+          	_ "github.com/rclone/rclone/cmd/config"
+          	_ "github.com/rclone/rclone/cmd/serve"
+          	_ "github.com/rclone/rclone/cmd/serve/ftp"
+          	_ "github.com/rclone/rclone/cmd/serve/http"
+          	_ "github.com/rclone/rclone/cmd/serve/sftp"
+          	_ "github.com/rclone/rclone/cmd/serve/webdav"
+          	_ "github.com/rclone/rclone/cmd/version"
+          )
+          GO
+
+          # android/arm64 links internally, so CGO and the NDK are not needed.
+          mkdir -p ../out/arm64-v8a
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 \
+            go build -buildmode=pie -trimpath -buildvcs=false \
+            -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=$REF" \
+            -o ../out/arm64-v8a/librclone.so .
+
+          file ../out/arm64-v8a/librclone.so
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rclone-android
+          path: out/
