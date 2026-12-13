@@ -60,7 +60,7 @@ class RcloneProcessController(
             }
 
             add(VFS_CACHE_MODE_FLAG)
-            add(config.vfsCacheMode.value)
+            add(config.effectiveVfsCacheMode.value)
 
             add(CACHE_DIR_FLAG)
             add(configManager.vfsCacheDir.absolutePath)
@@ -73,10 +73,6 @@ class RcloneProcessController(
                 // Larger transfer buffers mean fewer read/write syscalls per gigabyte.
                 add(BUFFER_SIZE_FLAG)
                 add(DEFAULT_BUFFER_SIZE)
-            }
-
-            if (config.readOnly) {
-                add(READ_ONLY_FLAG)
             }
 
             addAll(extraFlags)
@@ -124,7 +120,7 @@ class RcloneProcessController(
             ServerProtocol.SFTP -> "sftp -P ${config.port} ${config.userName ?: "Anonymous"}@<device-ip>"
             ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://<device-ip>:${config.port}"
             ServerProtocol.NFS -> "mount -t nfs -o " +
-                "${ClientConnectionHelper.nfsMountOptions(config.port, config.readOnly)} " +
+                "${ClientConnectionHelper.nfsMountOptions(config.port)} " +
                 "<device-ip>:/ ${ClientConnectionHelper.NFS_MOUNT_POINT}"
         }
 
@@ -149,7 +145,6 @@ class RcloneProcessController(
         private const val CACHE_DIR_FLAG = "--cache-dir"
         private const val NO_MODTIME_FLAG = "--no-modtime"
         private const val BUFFER_SIZE_FLAG = "--buffer-size"
-        private const val READ_ONLY_FLAG = "--read-only"
 
         const val DEFAULT_BUFFER_SIZE = "64M"
 

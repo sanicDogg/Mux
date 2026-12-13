@@ -42,7 +42,6 @@ class RcloneConfigManagerTest {
         assertEquals(ServerProtocol.SFTP.defaultPort, config.port)
         assertNull(config.userName)
         assertNull(config.password)
-        assertFalse(config.readOnly)
         assertEquals(VfsCacheMode.OFF, config.vfsCacheMode)
         assertNull(config.tunnelSubdomain)
     }
@@ -91,7 +90,6 @@ class RcloneConfigManagerTest {
             userName = "muxuser",
             password = "plain-secret",
             vfsCacheMode = VfsCacheMode.WRITES,
-            readOnly = true,
             tunnelSubdomain = "my-mux",
             extraFlags = listOf("--log-level", "DEBUG"),
         )
@@ -104,7 +102,6 @@ class RcloneConfigManagerTest {
         assertEquals("muxuser", parsed.userName)
         assertEquals("plain-secret", parsed.password)
         assertEquals(VfsCacheMode.WRITES, parsed.vfsCacheMode)
-        assertTrue(parsed.readOnly)
         assertEquals("my-mux", parsed.tunnelSubdomain)
         assertEquals(listOf("--log-level", "DEBUG"), parsed.extraFlags)
     }
@@ -191,12 +188,23 @@ class RcloneConfigManagerTest {
     }
 
     @Test
-    fun `updateVfsCacheMode and updateReadOnly persist`() {
+    fun `updateVfsCacheMode persists`() {
         configManager.updateVfsCacheMode(VfsCacheMode.FULL)
-        configManager.updateReadOnly(true)
 
         assertEquals(VfsCacheMode.FULL, configManager.loadConfig().vfsCacheMode)
-        assertTrue(configManager.loadConfig().readOnly)
+    }
+
+    @Test
+    fun `a stale readOnly property is ignored on load and dropped on save`() {
+        configManager.saveConfig(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+        configManager.configFile.appendText("\nreadOnly=true\n")
+
+        val parsed = configManager.loadConfig()
+        assertEquals(ServerProtocol.SFTP, parsed.protocol)
+        assertEquals(tempFolder.root.absolutePath, parsed.rootPath)
+
+        configManager.saveConfig(parsed)
+        assertFalse("the key must not survive a save", "readOnly" in configManager.readConfig())
     }
 
     @Test

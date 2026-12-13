@@ -197,36 +197,40 @@ private fun CredentialsRow(
 }
 
 @Preview(name = "NFS — no authentication", showBackground = true, widthDp = 420)
-@Preview(name = "WebDAV with credentials", showBackground = true, widthDp = 420)
+@Preview(name = "NFS — no auth, writable", showBackground = true, widthDp = 420)
 @Composable
-private fun ServerSetupCardPreview() {
+private fun ServerSetupCardNfsPreview() {
     MuxTheme(dynamicColor = false) {
-        Column(
+        ServerSetupCard(
+            config = RcloneConfig(
+                rootPath = "/storage/emulated/0",
+                protocol = ServerProtocol.NFS,
+            ),
+            isServerRunning = false,
+            onProtocolSelected = {},
+            onGenerateCredentials = {},
+            onClearCredentials = {},
             modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap)
-        ) {
-            ServerSetupCard(
-                config = RcloneConfig(
-                    rootPath = "/storage/emulated/0",
-                    protocol = ServerProtocol.NFS,
-                ),
-                isServerRunning = false,
-                onProtocolSelected = {},
-                onGenerateCredentials = {},
-                onClearCredentials = {},
-            )
-            ServerSetupCard(
-                config = RcloneConfig(
-                    rootPath = "/storage/emulated/0",
-                    protocol = ServerProtocol.WEBDAV,
-                    userName = "mux",
-                    password = "secret",
-                ),
-                isServerRunning = true,
-                onProtocolSelected = {},
-                onGenerateCredentials = {},
-                onClearCredentials = {},
-            )
-        }
+        )
+    }
+}
+
+@Preview(name = "WebDAV — credentials, read-only", showBackground = true, widthDp = 420)
+@Composable
+private fun ServerSetupCardWebdavPreview() {
+    MuxTheme(dynamicColor = false) {
+        ServerSetupCard(
+            config = RcloneConfig(
+                rootPath = "/storage/emulated/0",
+                protocol = ServerProtocol.WEBDAV,
+                userName = "mux",
+                password = "secret",
+            ),
+            isServerRunning = true,
+            onProtocolSelected = {},
+            onGenerateCredentials = {},
+            onClearCredentials = {},
+            modifier = Modifier.padding(MaterialTheme.spacing.screenMargin),
+        )
     }
 }

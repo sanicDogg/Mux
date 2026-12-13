@@ -8,6 +8,8 @@ enum class VfsCacheMode(val value: String) {
     FULL("full"),
     ;
 
+    val hasWrites: Boolean get() = this == WRITES || this == FULL
+
     companion object {
         fun fromValue(value: String?): VfsCacheMode =
             entries.firstOrNull { it.value.equals(value?.trim(), ignoreCase = true) } ?: OFF
@@ -25,7 +27,8 @@ enum class VfsCacheMode(val value: String) {
  * @param password the credential's second half. **Encoding depends on [protocol]**: SFTP only
  *   accepts an *obscured* value (`rclone obscure <plain>`), WebDAV takes the plain text.
  * @param vfsCacheMode rclone's VFS cache. [VfsCacheMode.OFF] streams straight through, which is
- *   what large sequential transfers want.
+ *   what large sequential transfers want; NFS lifts it to a writable mode, see
+ *   [effectiveVfsCacheMode].
  * @param tunnelSubdomain preferred Tuna subdomain, so the public URL is predictable instead of
  *   random. `null` lets Tuna pick.
  */
@@ -36,7 +39,6 @@ data class RcloneConfig(
     val userName: String? = null,
     val password: String? = null,
     val vfsCacheMode: VfsCacheMode = VfsCacheMode.OFF,
-    val readOnly: Boolean = false,
     val tunnelSubdomain: String? = null,
     val extraFlags: List<String> = emptyList(),
 ) {
@@ -47,6 +49,11 @@ data class RcloneConfig(
      */
     val isPasswordless: Boolean
         get() = userName.isNullOrBlank() && password.isNullOrBlank()
+
+    val effectiveVfsCacheMode: VfsCacheMode
+        get() = protocol.minimumWriteCacheMode
+            ?.takeIf { !vfsCacheMode.hasWrites }
+            ?: vfsCacheMode
 
     companion object {
         val PORT_RANGE = 1024..65535

@@ -101,19 +101,18 @@ object ClientConnectionHelper {
             route = route,
             protocol = config.protocol,
             url = withUserInfo(baseUrl, userName, plainPassword),
-            command = command(config, baseUrl, config.readOnly),
+            command = command(config, baseUrl),
             userName = userName,
             password = plainPassword,
             summary = "${config.protocol.label} · ${route.label} · port ${config.port}",
         )
     }
 
-    private fun command(config: RcloneConfig, baseUrl: String, readOnly: Boolean): String =
+    private fun command(config: RcloneConfig, baseUrl: String): String =
         when (config.protocol) {
             ServerProtocol.NFS -> buildNfsMountCommand(
                 host = baseUrl.substringBefore(":"),
                 port = config.port,
-                readOnly = readOnly,
             )
 
             ServerProtocol.WEBDAV, ServerProtocol.HTTP, ServerProtocol.SFTP ->
@@ -144,11 +143,10 @@ object ClientConnectionHelper {
     fun buildNfsMountCommand(
         host: String,
         port: Int = ServerProtocol.NFS.defaultPort,
-        readOnly: Boolean = false,
         mountPoint: String = NFS_MOUNT_POINT,
     ): String =
         "mkdir -p $mountPoint\n" +
-            "mount -t nfs -o ${nfsMountOptions(port, readOnly)} " +
+            "mount -t nfs -o ${nfsMountOptions(port)} " +
             "${nfsExport(host)} $mountPoint"
 
     /**
@@ -157,10 +155,11 @@ object ClientConnectionHelper {
      * Extracted so the option set is unit-testable on its own — a missing `nolock` here is the
      * difference between a mount that works and one that hangs. Option order is stable so the
      * generated command stays byte-identical between runs.
+     *
+     * No `ro`: every protocol is served writable, and adding it would contradict the server.
      */
     fun nfsMountOptions(
         port: Int = ServerProtocol.NFS.defaultPort,
-        readOnly: Boolean = false,
     ): String = buildList {
         add("port=$port")
         add("mountport=$port")
@@ -168,7 +167,6 @@ object ClientConnectionHelper {
         add("tcp")
         add("resvport")
         add("nolock")
-        if (readOnly) add("ro")
     }.joinToString(",")
 
     /** Inlines credentials the way Finder, Explorer and browsers expect them. */

@@ -126,17 +126,64 @@ class RcloneProcessControllerTest {
         val command = rcloneController.buildCommand(nfsConfig())
 
         // VFS/cache flags are shared with every serve backend, so they must still be present.
-        assertEquals("off", valueOf(command, "--vfs-cache-mode"))
+        // The value is `writes`, not the configured `off`, because NFS cannot write without a
+        // cache — see the cache-mode tests above.
+        assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
         assertEquals(configManager.vfsCacheDir.absolutePath, valueOf(command, "--cache-dir"))
         assertTrue(command.contains("--no-modtime"))
         assertTrue(command.contains("-v"))
     }
 
     @Test
-    fun `NFS honours read-only`() {
-        val command = rcloneController.buildCommand(nfsConfig().copy(readOnly = true))
+    fun `NFS lifts the default off cache mode to writes`() {
+        // rclone logs "NFS writes don't work without a cache, the filesystem will be served
+        // read-only" and wraps the export read-only unless HaveWrites() — writes or full.
+        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.OFF))
 
-        assertTrue(command.contains("--read-only"))
+        assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
+    }
+
+    @Test
+    fun `NFS lifts the minimal cache mode too`() {
+        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.MINIMAL))
+
+        assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
+    }
+
+    @Test
+    fun `NFS keeps an explicit full cache mode`() {
+        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.FULL))
+
+        assertEquals("full", valueOf(command, "--vfs-cache-mode"))
+    }
+
+    @Test
+    fun `other backends keep the configured cache mode`() {
+        // The constraint is NFS-only; SFTP and WebDAV have real write paths without a cache.
+        assertEquals(
+            "off",
+            valueOf(rcloneController.buildCommand(webdavConfig().copy(vfsCacheMode = VfsCacheMode.OFF)), "--vfs-cache-mode"),
+        )
+        assertEquals(
+            "off",
+            valueOf(
+                rcloneController.buildCommand(
+                    RcloneConfig(rootPath = tempFolder.root.absolutePath, vfsCacheMode = VfsCacheMode.OFF)
+                ),
+                "--vfs-cache-mode",
+            ),
+        )
+    }
+
+    @Test
+    fun `buildCommand never emits read-only for any protocol`() {
+        // Read-only serving was removed: every protocol is served writable.
+        listOf(nfsConfig(), webdavConfig(), httpConfig()).forEach { config ->
+            assertFalse(
+                "${config.protocol.label} must not be served read-only",
+                rcloneController.buildCommand(config).contains("--read-only"),
+            )
+        }
     }
 
     @Test
@@ -294,13 +341,11 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildCommand appends read-only and extra flags last`() {
+    fun `buildCommand appends extra flags last`() {
         val command = rcloneController.buildCommand(
             webdavConfig(extraFlags = listOf("--log-level", "DEBUG"))
-                .copy(readOnly = true)
         )
 
-        assertTrue(command.contains("--read-only"))
         assertEquals(listOf("--log-level", "DEBUG"), command.takeLast(2))
     }
 
@@ -342,7 +387,7 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildCommand includes SFTP credentials read-only and extra flags`() {
+    fun `buildCommand includes SFTP credentials and cache flags`() {
         val command = rcloneController.buildCommand(
             RcloneConfig(
                 rootPath = tempFolder.root.absolutePath,
@@ -350,14 +395,13 @@ class RcloneProcessControllerTest {
                 userName = "muxuser",
                 password = "obscured-secret",
                 vfsCacheMode = VfsCacheMode.WRITES,
-                readOnly = true,
             )
         )
 
         assertEquals("muxuser", valueOf(command, "--user"))
         assertEquals("obscured-secret", valueOf(command, "--pass"))
         assertFalse(command.contains("--no-auth"))
-        assertTrue(command.contains("--read-only"))
+        assertFalse(command.contains("--read-only"))
         assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
     }
 

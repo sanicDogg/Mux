@@ -97,6 +97,9 @@ enum class ServerProtocol(
     /** `true` when a public tunnel can safely expose this protocol. */
     val isTunnelAvailable: Boolean get() = tunnelProtocol != null
 
+    val minimumWriteCacheMode: VfsCacheMode?
+        get() = if (this == NFS) VfsCacheMode.WRITES else null
+
     /** `true` when `rclone serve <backend> --pass` expects the obscured form rather than plain. */
     val requiresObscuredServerPassword: Boolean get() = this == SFTP
 

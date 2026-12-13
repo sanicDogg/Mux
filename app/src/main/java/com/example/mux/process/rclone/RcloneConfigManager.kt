@@ -106,7 +106,6 @@ class RcloneConfigManager(
             userName = props.getProperty(KEY_USER)?.takeIf { it.isNotBlank() },
             password = props.getProperty(KEY_PASS)?.takeIf { it.isNotBlank() },
             vfsCacheMode = VfsCacheMode.fromValue(props.getProperty(KEY_VFS_CACHE)),
-            readOnly = props.getProperty(KEY_READ_ONLY)?.toBoolean() ?: false,
             tunnelSubdomain = props.getProperty(KEY_TUNNEL_SUBDOMAIN)?.takeIf { it.isNotBlank() },
             extraFlags = props.getProperty(KEY_EXTRA_FLAGS)
                 ?.split("\n")
@@ -128,7 +127,6 @@ class RcloneConfigManager(
             setProperty(KEY_USER, config.userName.orEmpty())
             setProperty(KEY_PASS, config.password.orEmpty())
             setProperty(KEY_VFS_CACHE, config.vfsCacheMode.value)
-            setProperty(KEY_READ_ONLY, config.readOnly.toString())
             setProperty(KEY_TUNNEL_SUBDOMAIN, config.tunnelSubdomain.orEmpty())
             setProperty(KEY_EXTRA_FLAGS, config.extraFlags.joinToString("\n"))
         }
@@ -182,12 +180,6 @@ class RcloneConfigManager(
         return updated
     }
 
-    fun updateReadOnly(readOnly: Boolean): RcloneConfig {
-        val updated = loadConfig().copy(readOnly = readOnly)
-        saveConfig(updated)
-        return updated
-    }
-
     fun updateVfsCacheMode(mode: VfsCacheMode): RcloneConfig {
         val updated = loadConfig().copy(vfsCacheMode = mode)
         saveConfig(updated)
@@ -218,7 +210,6 @@ class RcloneConfigManager(
         private const val KEY_USER = "user"
         private const val KEY_PASS = "pass"
         private const val KEY_VFS_CACHE = "vfsCacheMode"
-        private const val KEY_READ_ONLY = "readOnly"
         private const val KEY_TUNNEL_SUBDOMAIN = "tunnelSubdomain"
         private const val KEY_EXTRA_FLAGS = "extraFlags"
     }
