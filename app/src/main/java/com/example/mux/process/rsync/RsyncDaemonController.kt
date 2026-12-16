@@ -11,9 +11,12 @@ import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
 import com.example.mux.process.tuna.TunnelProtocol
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -28,6 +31,7 @@ class RsyncDaemonController(
     private val binaryManager: BinaryManager,
     private val configManager: RcloneConfigManager,
     private val logRepository: ProcessLogRepository,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The packaged executable, or `null` when it is not shipped for this ABI. */
     val rsyncBinary: File? get() = binaryManager.findBinary(BINARY_NAME)
@@ -131,16 +135,16 @@ class RsyncDaemonController(
         return daemonConfigFile.apply { writeText(buildConfigFile(config)) }
     }
 
-    suspend fun startDaemon(config: RcloneConfig): Result<ProcessStatus> {
+    suspend fun startDaemon(config: RcloneConfig): Result<ProcessStatus> = withContext(ioDispatcher) {
         if (!configManager.validateConfig(config)) {
-            return Result.failure(
+            return@withContext Result.failure(
                 IllegalArgumentException("Invalid rsync config: root ${config.rootPath}")
             )
         }
 
         val moduleRoot = File(config.rsyncRootPath)
         if (!moduleRoot.isDirectory || !moduleRoot.canRead()) {
-            return Result.failure(
+            return@withContext Result.failure(
                 IllegalArgumentException(
                     "The rsync folder ${moduleRoot.absolutePath} is not a readable directory. " +
                         "Pick an existing folder in the rsync card."
@@ -149,7 +153,7 @@ class RsyncDaemonController(
         }
 
         if (rsyncBinary == null) {
-            return Result.failure(
+            return@withContext Result.failure(
                 IllegalStateException(
                     "The rsync binary is not packaged for this ABI, so rsync cannot be served. " +
                         "Build it with scripts/build_rsync_android.sh and drop librsync.so into " +
@@ -173,7 +177,7 @@ class RsyncDaemonController(
             }
         }
 
-        return result
+        return@withContext result
     }
 
     fun daemonLogTail(maxLines: Int = LOG_TAIL_LINES): List<String> = runCatching {

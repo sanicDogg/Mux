@@ -3,6 +3,7 @@ package com.example.mux.process.manager
 import android.content.Context
 import android.os.Build
 import com.example.mux.process.model.LogSource
+import com.example.mux.process.model.ProcessAction
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.repository.ProcessLogRepository
@@ -17,16 +18,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Raised when a binary is not packaged for the current ABI. */
 class BinaryNotFoundException(
@@ -93,12 +93,20 @@ class NativeProcessManager(
         /** Set by [stopProcess] so the monitor does not overwrite the terminal status. */
         @Volatile
         var stopping = false
+
+        @Volatile
+        var closingStreams = false
+
+        val drained = AtomicInteger(0)
     }
 
     private val activeProcesses = ConcurrentHashMap<ProcessTag, ManagedProcess>()
 
     private val _processStatuses = MutableStateFlow<Map<ProcessTag, ProcessStatus>>(emptyMap())
     val processStatuses: StateFlow<Map<ProcessTag, ProcessStatus>> = _processStatuses.asStateFlow()
+
+    private val _pendingActions = MutableStateFlow<Map<ProcessTag, ProcessAction>>(emptyMap())
+    val pendingActions: StateFlow<Map<ProcessTag, ProcessAction>> = _pendingActions.asStateFlow()
 
     /**
      * Starts [command] under [tag].
@@ -111,15 +119,29 @@ class NativeProcessManager(
         command: List<String>,
         workingDir: File? = null,
         environment: Map<String, String> = emptyMap(),
-    ): Result<ProcessStatus> = withContext(ioDispatcher) {
+    ): Result<ProcessStatus> {
+        publishAction(tag, ProcessAction.START)
+        return try {
+            withContext(ioDispatcher) { launch(tag, command, workingDir, environment) }
+        } finally {
+            clearAction(tag, ProcessAction.START)
+        }
+    }
+
+    private fun launch(
+        tag: ProcessTag,
+        command: List<String>,
+        workingDir: File?,
+        environment: Map<String, String>,
+    ): Result<ProcessStatus> {
         if (isProcessRunning(tag)) {
-            return@withContext Result.failure(
+            return Result.failure(
                 IllegalStateException("Process with tag $tag is already running."),
             )
         }
 
         val executable = resolveExecutable(tag, command.firstOrNull())
-            ?: return@withContext Result.failure(
+            ?: return Result.failure(
                 BinaryNotFoundException(command.firstOrNull().orEmpty(), nativeLibraryDir),
             )
 
@@ -133,7 +155,7 @@ class NativeProcessManager(
             }.start()
         } catch (e: Exception) {
             logRepository.addLog(tag, LogSource.STDERR, "[SYSTEM] Failed to start $tag: ${e.message}")
-            return@withContext Result.failure(e)
+            return Result.failure(e)
         }
 
         val managed = ManagedProcess(tag, process, resolvedCommand, extractPid(process))
@@ -149,7 +171,7 @@ class NativeProcessManager(
         // Startup probe: a process that dies immediately (bad flag, busy port, missing
         // interpreter) must surface as a failure instead of a phantom "running" state.
         if (awaitExit(process, startupProbeMs)) {
-            return@withContext finishStartupFailure(managed)
+            return finishStartupFailure(managed)
         }
 
         val status = ProcessStatus(
@@ -167,7 +189,7 @@ class NativeProcessManager(
 
         managed.jobs += coroutineScope.launch(Dispatchers.IO) { monitor(managed) }
 
-        Result.success(status)
+        return Result.success(status)
     }
 
     /** Drains a pipe until EOF. Runs on [Dispatchers.IO]; never propagates exceptions. */
@@ -181,19 +203,24 @@ class NativeProcessManager(
                 }
             }
         } catch (e: Exception) {
-            if (!managed.stopping) {
+            if (!managed.closingStreams) {
                 logRepository.addLog(
                     managed.tag,
                     LogSource.STDERR,
                     "[SYSTEM] ${source.name} reader closed: ${e.message}",
                 )
             }
+        } finally {
+            managed.drained.incrementAndGet()
         }
     }
 
     /** Blocks until the child exits, then publishes the real exit code. */
     private fun monitor(managed: ManagedProcess) {
         val exitCode = runCatching { managed.process.waitFor() }.getOrDefault(UNKNOWN_EXIT_CODE)
+
+        awaitDrain(managed)
+
         activeProcesses.remove(managed.tag, managed)
         closeQuietly(managed.process)
 
@@ -207,7 +234,8 @@ class NativeProcessManager(
                 pid = managed.pid,
                 exitCode = exitCode,
                 command = managed.command,
-                errorMessage = managed.stderrTail.snapshot().lastOrNull().takeIf { exitCode != 0 },
+                errorMessage = managed.stderrTail.snapshot().lastOrNull()
+                    .takeIf { exitCode != ProcessStatus.EXIT_OK },
             ),
         )
         logRepository.addLog(
@@ -217,11 +245,11 @@ class NativeProcessManager(
         )
     }
 
-    private suspend fun finishStartupFailure(managed: ManagedProcess): Result<ProcessStatus> {
+    private fun finishStartupFailure(managed: ManagedProcess): Result<ProcessStatus> {
         val exitCode = runCatching { managed.process.exitValue() }.getOrDefault(UNKNOWN_EXIT_CODE)
 
         // Let the readers drain the pipe so the stderr tail is complete before reporting.
-        withTimeoutOrNull(READER_DRAIN_TIMEOUT_MS) { managed.jobs.joinAll() }
+        awaitDrain(managed)
 
         activeProcesses.remove(managed.tag, managed)
         managed.jobs.forEach { it.cancel() }
@@ -235,11 +263,12 @@ class NativeProcessManager(
                 pid = managed.pid,
                 exitCode = exitCode,
                 command = managed.command,
-                errorMessage = managed.stderrTail.snapshot().lastOrNull().takeIf { exitCode != 0 },
+                errorMessage = managed.stderrTail.snapshot().lastOrNull()
+                    .takeIf { exitCode != ProcessStatus.EXIT_OK },
             ),
         )
 
-        if (exitCode == 0) {
+        if (exitCode == ProcessStatus.EXIT_OK) {
             logRepository.addLog(
                 managed.tag,
                 LogSource.STDOUT,
@@ -264,17 +293,36 @@ class NativeProcessManager(
      * @return `true` when the process is gone (or was not running), `false` when the
      *   termination itself threw.
      */
-    suspend fun stopProcess(tag: ProcessTag): Boolean = withContext(ioDispatcher) {
+    suspend fun stopProcess(tag: ProcessTag): Boolean {
+        publishAction(tag, ProcessAction.STOP)
+        return try {
+            withContext(ioDispatcher) { stopNow(tag) }
+        } finally {
+            clearAction(tag, ProcessAction.STOP)
+        }
+    }
+
+    /** Blocking body of [stopProcess]; runs entirely on [ioDispatcher]. */
+    private fun stopNow(tag: ProcessTag): Boolean {
         val managed = activeProcesses.remove(tag)
         if (managed == null) {
-            updateStatus(tag, ProcessStatus(tag = tag, isRunning = false))
-            logRepository.addLog(tag, LogSource.STDOUT, "[SYSTEM] Stop requested for $tag, but it was not running")
-            return@withContext true
+            return true
         }
 
         managed.stopping = true
 
-        try {
+        updateStatus(
+            tag,
+            ProcessStatus(
+                tag = tag,
+                isRunning = false,
+                pid = managed.pid,
+                exitCode = null,
+                command = managed.command,
+            ),
+        )
+
+        return try {
             if (isProcessAlive(managed.process)) {
                 managed.process.destroy() // SIGTERM
             }
@@ -289,6 +337,8 @@ class NativeProcessManager(
                 exited = awaitExit(managed.process, FORCE_KILL_TIMEOUT_MS)
             }
 
+            awaitDrain(managed)
+            managed.closingStreams = true
             managed.jobs.forEach { it.cancel() }
             closeQuietly(managed.process)
 
@@ -368,6 +418,25 @@ class NativeProcessManager(
             .firstOrNull { it.isFile }
     }
 
+    private fun awaitDrain(managed: ManagedProcess) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(READER_DRAIN_TIMEOUT_MS)
+        while (managed.drained.get() < DRAINED_PIPE_COUNT && System.nanoTime() < deadline) {
+            runCatching { Thread.sleep(POLL_INTERVAL_MS) }
+        }
+    }
+
+    /** Publishes [action] for [tag] so the UI can react before any process work completes. */
+    private fun publishAction(tag: ProcessTag, action: ProcessAction) {
+        _pendingActions.update { current -> current + (tag to action) }
+    }
+
+    /** Clears [action] for [tag], but never the opposite action of a request that overtook it. */
+    private fun clearAction(tag: ProcessTag, action: ProcessAction) {
+        _pendingActions.update { current ->
+            if (current[tag] == action) current - tag else current
+        }
+    }
+
     /** Waits up to [timeoutMs] for the child to exit. Blocking; call from [Dispatchers.IO]. */
     private fun awaitExit(process: Process, timeoutMs: Long): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -441,7 +510,10 @@ class NativeProcessManager(
         private const val READER_DRAIN_TIMEOUT_MS = 250L
         private const val POLL_INTERVAL_MS = 25L
         private const val STDERR_TAIL_LINES = 64
-        private const val UNKNOWN_EXIT_CODE = -1
+
+        private const val DRAINED_PIPE_COUNT = 2
+
+        private const val UNKNOWN_EXIT_CODE = ProcessStatus.EXIT_UNKNOWN
         private const val PASS_FLAG = "--pass"
         private const val MASK = "***"
 

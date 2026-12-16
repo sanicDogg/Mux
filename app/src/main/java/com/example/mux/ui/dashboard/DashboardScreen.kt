@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
 import com.example.mux.process.model.LogSource
+import com.example.mux.process.model.ProcessAction
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
@@ -81,6 +82,7 @@ fun DashboardScreen(
         rcloneStatus = state.rcloneStatus,
         rsyncStatus = state.rsyncStatus,
         tunaStatus = state.tunaStatus,
+        pendingActions = state.pendingActions,
         config = state.config,
         connections = state.connections,
         rsyncConnections = state.rsyncConnections,
@@ -128,6 +130,7 @@ fun DashboardContent(
     rcloneStatus: ProcessStatus,
     tunaStatus: ProcessStatus,
     rsyncStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
+    pendingActions: Map<ProcessTag, ProcessAction> = emptyMap(),
     config: RcloneConfig? = null,
     connections: List<ClientConnectionDetails> = emptyList(),
     rsyncConnections: List<ClientConnectionDetails> = emptyList(),
@@ -243,6 +246,7 @@ fun DashboardContent(
                     subtitle = serverSubtitle,
                     onStartClick = onStartRclone,
                     onStopClick = onStopRclone,
+                    pendingAction = pendingActions[ProcessTag.RCLONE],
                     modifier = Modifier.weight(1f)
                 )
                 ProcessStatusCard(
@@ -251,6 +255,7 @@ fun DashboardContent(
                     subtitle = rsyncSubtitle,
                     onStartClick = onStartRsync,
                     onStopClick = onStopRsync,
+                    pendingAction = pendingActions[ProcessTag.RSYNC],
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -260,7 +265,8 @@ fun DashboardContent(
                 status = rcloneStatus,
                 subtitle = serverSubtitle,
                 onStartClick = onStartRclone,
-                onStopClick = onStopRclone
+                onStopClick = onStopRclone,
+                pendingAction = pendingActions[ProcessTag.RCLONE]
             )
         }
 
@@ -287,7 +293,8 @@ fun DashboardContent(
                 status = rsyncStatus,
                 subtitle = rsyncSubtitle,
                 onStartClick = onStartRsync,
-                onStopClick = onStopRsync
+                onStopClick = onStopRsync,
+                pendingAction = pendingActions[ProcessTag.RSYNC]
             )
         }
 
@@ -316,6 +323,7 @@ fun DashboardContent(
             onStartClick = onStartTuna,
             onStopClick = onStopTuna,
             isStartEnabled = isTunnelAvailable,
+            pendingAction = pendingActions[ProcessTag.TUNA],
         )
 
         ConsoleLogCard(

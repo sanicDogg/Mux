@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.mux.MuxApplication
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.model.LogSource
+import com.example.mux.process.model.ProcessAction
 import com.example.mux.process.model.ProcessLogEntry
 import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
@@ -45,6 +46,7 @@ data class DashboardUiState(
     val rcloneStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = false),
     val rsyncStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
     val tunaStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false),
+    val pendingActions: Map<ProcessTag, ProcessAction> = emptyMap(),
     val config: RcloneConfig? = null,
     val localHost: String? = null,
     val tunaEndpoint: TunaPublicUrl? = null,
@@ -131,14 +133,24 @@ class DashboardViewModel(
         .map { logs -> TunaPublicUrl.fromLogs(logs.asSequence().filter { it.processTag == ProcessTag.TUNA }.map { it.message }) }
         .distinctUntilChanged()
 
-    val uiState: StateFlow<DashboardUiState> = combine(
+    private data class ProcessSnapshot(
+        val statuses: ServerStatuses,
+        val pendingActions: Map<ProcessTag, ProcessAction>,
+    )
+
+    private val processFlow: Flow<ProcessSnapshot> = combine(
         statusesFlow,
+        nativeProcessManager.pendingActions,
+    ) { statuses, pendingActions -> ProcessSnapshot(statuses, pendingActions) }
+
+    val uiState: StateFlow<DashboardUiState> = combine(
+        processFlow,
         serverHost.restartRequired,
         filtersFlow,
         _config,
         _localHost,
-    ) { statuses, restartRequired, filters, config, localHost ->
-        StatusSnapshot(statuses, restartRequired, filters, config, localHost)
+    ) { processes, restartRequired, filters, config, localHost ->
+        StatusSnapshot(processes, restartRequired, filters, config, localHost)
     }.combine(tunaEndpointFlow) { snapshot, announcedEndpoint ->
         snapshot.toUiState(announcedEndpoint)
     }.stateIn(
@@ -148,19 +160,21 @@ class DashboardViewModel(
     )
 
     private data class StatusSnapshot(
-        val statuses: ServerStatuses,
+        val processes: ProcessSnapshot,
         val restartRequired: Boolean,
         val filters: Filters,
         val config: RcloneConfig?,
         val localHost: String?,
     ) {
         fun toUiState(announcedEndpoint: TunaPublicUrl?): DashboardUiState {
+            val statuses = processes.statuses
             val tunaEndpoint = announcedEndpoint?.takeIf { statuses.tuna.isRunning }
 
             return DashboardUiState(
                 rcloneStatus = statuses.rclone,
                 rsyncStatus = statuses.rsync,
                 tunaStatus = statuses.tuna,
+                pendingActions = processes.pendingActions,
                 config = config,
                 localHost = localHost,
                 tunaEndpoint = tunaEndpoint,
@@ -305,6 +319,7 @@ class DashboardViewModel(
             val success = rcloneProcessController.stopServer()
             serverHost.stop(ProcessTag.RCLONE)
             _statusMessage.value = if (success) "File server stopped." else "Failed to stop server"
+            refreshLocalHost()
         }
     }
 
@@ -343,6 +358,7 @@ class DashboardViewModel(
             val success = rsyncDaemonController.stopDaemon()
             serverHost.stop(ProcessTag.RSYNC)
             _statusMessage.value = if (success) "rsync daemon stopped." else "Failed to stop rsync daemon"
+            refreshLocalHost()
         }
     }
 
@@ -488,12 +504,10 @@ class DashboardViewModel(
         rcloneProcessController.stopServer()
         serverHost.start(ProcessTag.RCLONE)
         val result = rcloneProcessController.startServer(config)
+        if (result.isFailure) serverHost.stop(ProcessTag.RCLONE)
         _statusMessage.value = result.fold(
             onSuccess = { "Restarted ${config.protocol.label} with the new credentials." },
-            onFailure = {
-                serverHost.stop(ProcessTag.RCLONE)
-                "Failed to restart server: ${it.message}"
-            },
+            onFailure = { "Failed to restart server: ${it.message}" },
         )
     }
 

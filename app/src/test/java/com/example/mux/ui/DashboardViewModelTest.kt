@@ -92,12 +92,14 @@ class DashboardViewModelTest {
             binaryManager = binaryManager,
             configManager = rcloneConfigManager,
             logRepository = processLogRepository,
+            ioDispatcher = testDispatcher,
         )
         rsyncDaemonController = RsyncDaemonController(
             processManager = nativeProcessManager,
             binaryManager = binaryManager,
             configManager = rcloneConfigManager,
             logRepository = processLogRepository,
+            ioDispatcher = testDispatcher,
         )
         tunaProcessController = TunaProcessController(nativeProcessManager, binaryManager, processLogRepository)
 

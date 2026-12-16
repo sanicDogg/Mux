@@ -160,12 +160,16 @@
     <string name="connection_clipboard_label">Mux connection details</string>
 
     <string name="process_status_running">RUNNING</string>
+    <string name="process_status_starting">STARTING…</string>
+    <string name="process_status_stopping">STOPPING…</string>
     <string name="process_status_stopped">STOPPED</string>
     <string name="process_status_error">ERROR (Exit: %1$d)</string>
     <string name="process_pid_format">PID: %1$d</string>
     <string name="process_pid_unknown">PID: N/A</string>
     <string name="action_start_process">Start Process</string>
     <string name="action_stop_process">Stop Process</string>
+    <string name="action_starting_process">Starting…</string>
+    <string name="action_stopping_process">Stopping…</string>
     <string name="acc_start">Start</string>
     <string name="acc_stop">Stop</string>
 

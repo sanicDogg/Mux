@@ -27,6 +27,8 @@ class MuxApplication : Application() {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val ioDispatcher = Dispatchers.IO
+
     val processLogRepository: ProcessLogRepository by lazy {
         DefaultProcessLogRepository()
     }
@@ -49,6 +51,7 @@ class MuxApplication : Application() {
             binaryManager = binaryManager,
             configManager = rcloneConfigManager,
             logRepository = processLogRepository,
+            ioDispatcher = ioDispatcher,
         )
     }
 
@@ -58,6 +61,7 @@ class MuxApplication : Application() {
             binaryManager = binaryManager,
             configManager = rcloneConfigManager,
             logRepository = processLogRepository,
+            ioDispatcher = ioDispatcher,
         )
     }
 

@@ -6,9 +6,12 @@ import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.repository.ProcessLogRepository
 import com.example.mux.process.tuna.TunaConfig
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class RcloneProcessController(
@@ -16,6 +19,7 @@ class RcloneProcessController(
     private val binaryManager: BinaryManager,
     private val configManager: RcloneConfigManager,
     private val logRepository: ProcessLogRepository,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The packaged executable, or `null` when it is not shipped for this ABI. */
     val rcloneBinary: File? get() = binaryManager.findBinary(BINARY_NAME)
@@ -88,21 +92,26 @@ class RcloneProcessController(
         )
     }
 
-    suspend fun startServer(config: RcloneConfig = configManager.loadConfig()): Result<ProcessStatus> {
-        if (!configManager.validateConfig(config)) {
-            return Result.failure(
-                IllegalArgumentException("Invalid rclone config: port ${config.port}, root ${config.rootPath}")
+    suspend fun startServer(config: RcloneConfig? = null): Result<ProcessStatus> =
+        withContext(ioDispatcher) {
+            val resolved = config ?: configManager.loadConfig()
+
+            if (!configManager.validateConfig(resolved)) {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        "Invalid rclone config: port ${resolved.port}, root ${resolved.rootPath}"
+                    )
+                )
+            }
+
+            configManager.vfsCacheDir.mkdirs()
+
+            processManager.startProcess(
+                tag = ProcessTag.RCLONE,
+                command = buildCommand(resolved),
+                workingDir = File(resolved.rootPath).takeIf { it.isDirectory } ?: configManager.serverDir,
             )
         }
-
-        configManager.vfsCacheDir.mkdirs()
-
-        return processManager.startProcess(
-            tag = ProcessTag.RCLONE,
-            command = buildCommand(config),
-            workingDir = File(config.rootPath).takeIf { it.isDirectory } ?: configManager.serverDir,
-        )
-    }
 
     suspend fun stopServer(): Boolean = processManager.stopProcess(ProcessTag.RCLONE)
 
