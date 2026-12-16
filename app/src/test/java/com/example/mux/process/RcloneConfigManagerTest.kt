@@ -2,7 +2,9 @@ package com.example.mux.process
 
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
+import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerProtocol
+import com.example.mux.process.rclone.ServerSettings
 import com.example.mux.process.rclone.VfsCacheMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,13 +39,23 @@ class RcloneConfigManagerTest {
 
     @Test
     fun `default config serves SFTP on port 2022`() {
-        val config = configManager.loadConfig()
+        val config = configManager.loadConfig().rclone
         assertEquals(ServerProtocol.SFTP, config.protocol)
         assertEquals(ServerProtocol.SFTP.defaultPort, config.port)
         assertNull(config.userName)
         assertNull(config.password)
         assertEquals(VfsCacheMode.OFF, config.vfsCacheMode)
         assertNull(config.tunnelSubdomain)
+    }
+
+    @Test
+    fun `default rsync settings are anonymous on the daemon port`() {
+        val rsync = configManager.loadConfig().rsync
+
+        assertEquals(RsyncSettings.DEFAULT_RSYNC_MODULE, rsync.moduleName)
+        assertEquals(ServerProtocol.RSYNC.daemonPort, rsync.port)
+        assertNull(rsync.path)
+        assertTrue(rsync.isAnonymous)
     }
 
     @Test
@@ -54,7 +66,7 @@ class RcloneConfigManagerTest {
         // A JVM test host has no readable /storage/emulated/0/DCIM, so the fallback must kick in.
         assertTrue(
             "unreadable shared storage must fall back to the app-private root",
-            config.rootPath == configManager.defaultRootDir.absolutePath,
+            config.rclone.rootPath == configManager.defaultRootDir.absolutePath,
         )
     }
 
@@ -83,42 +95,94 @@ class RcloneConfigManagerTest {
 
     @Test
     fun `saveConfig and loadConfig correctly roundtrip values`() {
-        val original = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            protocol = ServerProtocol.WEBDAV,
-            port = 8080,
-            userName = "muxuser",
-            password = "plain-secret",
-            vfsCacheMode = VfsCacheMode.WRITES,
-            tunnelSubdomain = "my-mux",
-            extraFlags = listOf("--log-level", "DEBUG"),
+        val original = ServerSettings(
+            rclone = RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                protocol = ServerProtocol.WEBDAV,
+                port = 8080,
+                userName = "muxuser",
+                password = "plain-secret",
+                vfsCacheMode = VfsCacheMode.WRITES,
+                tunnelSubdomain = "my-mux",
+                extraFlags = listOf("--log-level", "DEBUG"),
+            ),
+            rsync = RsyncSettings(
+                moduleName = "photos",
+                path = "/storage/emulated/0/DCIM",
+                userName = "rsyncuser",
+                password = "rsync-secret",
+            ),
         )
 
         configManager.saveConfig(original)
         val parsed = configManager.loadConfig()
 
-        assertEquals(ServerProtocol.WEBDAV, parsed.protocol)
-        assertEquals(8080, parsed.port)
-        assertEquals("muxuser", parsed.userName)
-        assertEquals("plain-secret", parsed.password)
-        assertEquals(VfsCacheMode.WRITES, parsed.vfsCacheMode)
-        assertEquals("my-mux", parsed.tunnelSubdomain)
-        assertEquals(listOf("--log-level", "DEBUG"), parsed.extraFlags)
+        assertEquals(ServerProtocol.WEBDAV, parsed.rclone.protocol)
+        assertEquals(8080, parsed.rclone.port)
+        assertEquals("muxuser", parsed.rclone.userName)
+        assertEquals("plain-secret", parsed.rclone.password)
+        assertEquals(VfsCacheMode.WRITES, parsed.rclone.vfsCacheMode)
+        assertEquals("my-mux", parsed.rclone.tunnelSubdomain)
+        assertEquals(listOf("--log-level", "DEBUG"), parsed.rclone.extraFlags)
+        assertEquals("photos", parsed.rsync.moduleName)
+        assertEquals("/storage/emulated/0/DCIM", parsed.rsync.path)
+        assertEquals("rsyncuser", parsed.rsync.userName)
+        assertEquals("rsync-secret", parsed.rsync.password)
+    }
+
+    @Test
+    fun `updateConfig applies a transform and persists it`() {
+        val updated = configManager.updateConfig { current ->
+            current.copy(rclone = current.rclone.copy(vfsCacheMode = VfsCacheMode.FULL))
+        }
+
+        assertEquals(VfsCacheMode.FULL, updated.rclone.vfsCacheMode)
+        assertEquals(VfsCacheMode.FULL, configManager.loadConfig().rclone.vfsCacheMode)
+    }
+
+    @Test
+    fun `updateConfig can change both daemons at once`() {
+        val updated = configManager.updateConfig { current ->
+            current.copy(
+                rclone = current.rclone.copy(port = 9000),
+                rsync = current.rsync.copy(moduleName = "backup"),
+            )
+        }
+
+        assertEquals(9000, updated.rclone.port)
+        assertEquals("backup", updated.rsync.moduleName)
+
+        val reloaded = configManager.loadConfig()
+        assertEquals(9000, reloaded.rclone.port)
+        assertEquals("backup", reloaded.rsync.moduleName)
+    }
+
+    @Test
+    fun `updateRclone leaves the rsync half untouched`() {
+        configManager.updateRsyncModuleName("photos")
+
+        configManager.updateRclone { it.copy(port = 9100) }
+
+        val loaded = configManager.loadConfig()
+        assertEquals(9100, loaded.rclone.port)
+        assertEquals("photos", loaded.rsync.moduleName)
     }
 
     @Test
     fun `updateProtocol switches the port and drops the protocol-specific password`() {
         configManager.saveConfig(
-            RcloneConfig(
-                rootPath = tempFolder.root.absolutePath,
-                protocol = ServerProtocol.SFTP,
-                port = 2022,
-                userName = "mux",
-                password = "obscured",
+            ServerSettings(
+                rclone = RcloneConfig(
+                    rootPath = tempFolder.root.absolutePath,
+                    protocol = ServerProtocol.SFTP,
+                    port = 2022,
+                    userName = "mux",
+                    password = "obscured",
+                ),
             )
         )
 
-        val updated = configManager.updateProtocol(ServerProtocol.WEBDAV)
+        val updated = configManager.updateProtocol(ServerProtocol.WEBDAV).rclone
 
         assertEquals(ServerProtocol.WEBDAV, updated.protocol)
         assertEquals(
@@ -128,52 +192,48 @@ class RcloneConfigManagerTest {
         )
         assertNull("an SFTP-obscured password is invalid for WebDAV", updated.password)
         assertEquals("mux", updated.userName)
-        assertEquals(ServerProtocol.WEBDAV, configManager.loadConfig().protocol)
+        assertEquals(ServerProtocol.WEBDAV, configManager.loadConfig().rclone.protocol)
     }
 
     @Test
     fun `updateProtocol keeps a user-chosen port`() {
         configManager.saveConfig(
-            RcloneConfig(
-                rootPath = tempFolder.root.absolutePath,
-                protocol = ServerProtocol.SFTP,
-                port = 9022,
+            ServerSettings(
+                rclone = RcloneConfig(
+                    rootPath = tempFolder.root.absolutePath,
+                    protocol = ServerProtocol.SFTP,
+                    port = 9022,
+                ),
             )
         )
 
         val updated = configManager.updateProtocol(ServerProtocol.WEBDAV)
 
-        assertEquals(9022, updated.port)
+        assertEquals(9022, updated.rclone.port)
     }
 
     @Test
     fun `updatePort modifies port in config file`() {
         configManager.updatePort(9999)
-        assertEquals(9999, configManager.loadConfig().port)
+        assertEquals(9999, configManager.loadConfig().rclone.port)
     }
 
     @Test
     fun `legacy sftpPort key is still honoured`() {
-        val legacy = File(configManager.serverDir, "legacy.properties")
-        legacy.writeText("root=${tempFolder.root.absolutePath}\nsftpPort=2424\n")
-        configManager.saveConfig(
-            configManager.loadConfig().copy(rootPath = tempFolder.root.absolutePath, port = 2424)
-        )
-
         // Re-write only the legacy key to simulate a config written by the previous version.
         configManager.configFile.writeText(
             "root=${tempFolder.root.absolutePath}\nsftpPort=2424\n"
         )
 
-        assertEquals(2424, configManager.loadConfig().port)
-        assertNotEquals(0, configManager.loadConfig().port)
+        assertEquals(2424, configManager.loadConfig().rclone.port)
+        assertNotEquals(0, configManager.loadConfig().rclone.port)
     }
 
     @Test
     fun `updateRootPath modifies exposed directory`() {
         val newRoot = tempFolder.newFolder("shared").absolutePath
         configManager.updateRootPath(newRoot)
-        assertEquals(newRoot, configManager.loadConfig().rootPath)
+        assertEquals(newRoot, configManager.loadConfig().rclone.rootPath)
     }
 
     @Test
@@ -186,9 +246,9 @@ class RcloneConfigManagerTest {
 
         val loaded = configManager.loadConfig()
         assertEquals(rsyncFolder, loaded.rsync.path)
-        assertEquals(rsyncFolder, loaded.rsyncRootPath)
+        assertEquals(rsyncFolder, loaded.rsync.rootPath(loaded.rclone.rootPath))
         // The whole point of the separate field: the rclone server must not move with it.
-        assertEquals(serverRoot, loaded.rootPath)
+        assertEquals(serverRoot, loaded.rclone.rootPath)
     }
 
     @Test
@@ -200,7 +260,7 @@ class RcloneConfigManagerTest {
 
         val loaded = configManager.loadConfig()
         assertNull(loaded.rsync.path)
-        assertEquals(loaded.rootPath, loaded.rsyncRootPath)
+        assertEquals(loaded.rclone.rootPath, loaded.rsync.rootPath(loaded.rclone.rootPath))
     }
 
     @Test
@@ -220,35 +280,47 @@ class RcloneConfigManagerTest {
 
         assertNull(loaded.rsync.path)
         assertEquals("photos", loaded.rsync.moduleName)
-        assertEquals("/storage/emulated/0", loaded.rsyncRootPath)
+        assertEquals("/storage/emulated/0", loaded.rsync.rootPath(loaded.rclone.rootPath))
+    }
+
+    @Test
+    fun `a config written before rsyncPort existed falls back to the daemon port`() {
+        val legacy = configManager.configFile
+        val props = java.util.Properties().apply {
+            load(legacy.inputStream())
+            remove("rsyncPort")
+        }
+        legacy.outputStream().use { props.store(it, "legacy") }
+
+        assertEquals(ServerProtocol.RSYNC.daemonPort, configManager.loadConfig().rsync.port)
     }
 
     @Test
     fun `updateCredentials stores and clears credentials`() {
         configManager.updateCredentials("alice", "obscured")
-        assertEquals("alice", configManager.loadConfig().userName)
-        assertEquals("obscured", configManager.loadConfig().password)
+        assertEquals("alice", configManager.loadConfig().rclone.userName)
+        assertEquals("obscured", configManager.loadConfig().rclone.password)
 
         configManager.updateCredentials("", "")
-        assertNull(configManager.loadConfig().userName)
-        assertNull(configManager.loadConfig().password)
+        assertNull(configManager.loadConfig().rclone.userName)
+        assertNull(configManager.loadConfig().rclone.password)
     }
 
     @Test
     fun `updateVfsCacheMode persists`() {
         configManager.updateVfsCacheMode(VfsCacheMode.FULL)
 
-        assertEquals(VfsCacheMode.FULL, configManager.loadConfig().vfsCacheMode)
+        assertEquals(VfsCacheMode.FULL, configManager.loadConfig().rclone.vfsCacheMode)
     }
 
     @Test
     fun `a stale readOnly property is ignored on load and dropped on save`() {
-        configManager.saveConfig(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+        configManager.saveConfig(ServerSettings(RcloneConfig(rootPath = tempFolder.root.absolutePath)))
         configManager.configFile.appendText("\nreadOnly=true\n")
 
         val parsed = configManager.loadConfig()
-        assertEquals(ServerProtocol.SFTP, parsed.protocol)
-        assertEquals(tempFolder.root.absolutePath, parsed.rootPath)
+        assertEquals(ServerProtocol.SFTP, parsed.rclone.protocol)
+        assertEquals(tempFolder.root.absolutePath, parsed.rclone.rootPath)
 
         configManager.saveConfig(parsed)
         assertFalse("the key must not survive a save", "readOnly" in configManager.readConfig())
@@ -257,10 +329,23 @@ class RcloneConfigManagerTest {
     @Test
     fun `updateTunnelSubdomain persists and clears`() {
         configManager.updateTunnelSubdomain("my-mux")
-        assertEquals("my-mux", configManager.loadConfig().tunnelSubdomain)
+        assertEquals("my-mux", configManager.loadConfig().rclone.tunnelSubdomain)
 
         configManager.updateTunnelSubdomain(" ")
-        assertNull(configManager.loadConfig().tunnelSubdomain)
+        assertNull(configManager.loadConfig().rclone.tunnelSubdomain)
+    }
+
+    @Test
+    fun `updateRsyncCredentials stores a plain text pair independent of the server pair`() {
+        configManager.updateCredentials("mux", "obscured")
+        configManager.updateRsyncCredentials("rsyncuser", "rsync-secret")
+
+        val loaded = configManager.loadConfig()
+        assertEquals("rsyncuser", loaded.rsync.userName)
+        assertEquals("rsync-secret", loaded.rsync.password)
+        // The rclone pair must not be reinterpreted for the daemon.
+        assertEquals("mux", loaded.rclone.userName)
+        assertEquals("obscured", loaded.rclone.password)
     }
 
     @Test
@@ -268,8 +353,26 @@ class RcloneConfigManagerTest {
         val base = configManager.loadConfig()
 
         assertTrue(configManager.validateConfig(base))
-        assertFalse(configManager.validateConfig(base.copy(port = 22)))
-        assertFalse(configManager.validateConfig(base.copy(port = 70000)))
-        assertFalse(configManager.validateConfig(base.copy(rootPath = "")))
+        assertFalse(configManager.validateConfig(base.copy(rclone = base.rclone.copy(port = 22))))
+        assertFalse(configManager.validateConfig(base.copy(rclone = base.rclone.copy(port = 70000))))
+        assertFalse(configManager.validateConfig(base.copy(rclone = base.rclone.copy(rootPath = ""))))
+    }
+
+    @Test
+    fun `validateRsync accepts the daemon port and rejects a missing folder`() {
+        val rsyncFolder = tempFolder.newFolder("Camera").absolutePath
+        val base = configManager.loadConfig()
+
+        assertTrue(configManager.validateRsync(base))
+        assertTrue(
+            configManager.validateRsync(
+                base.copy(rsync = base.rsync.copy(path = rsyncFolder))
+            )
+        )
+        assertFalse(
+            configManager.validateRsync(
+                base.copy(rsync = base.rsync.copy(path = File(tempFolder.root, "gone").absolutePath))
+            )
+        )
     }
 }

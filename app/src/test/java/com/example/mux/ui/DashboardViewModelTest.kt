@@ -271,7 +271,7 @@ class DashboardViewModelTest {
 
         val state = viewModel.uiState.value
         assertEquals(ServerProtocol.SFTP, state.activeProtocol)
-        assertEquals(ServerProtocol.SFTP.defaultPort, state.config?.port)
+        assertEquals(ServerProtocol.SFTP.defaultPort, state.config?.rclone?.port)
         collectJob.cancel()
     }
 
@@ -282,8 +282,8 @@ class DashboardViewModelTest {
         viewModel.selectProtocol(ServerProtocol.WEBDAV)
         val state = viewModel.uiState.value
         assertEquals(ServerProtocol.WEBDAV, state.activeProtocol)
-        assertEquals("WebDAV switches the default port to 8080", 8080, state.config?.port)
-        assertEquals(ServerProtocol.WEBDAV, rcloneConfigManager.loadConfig().protocol)
+        assertEquals("WebDAV switches the default port to 8080", 8080, state.config?.rclone?.port)
+        assertEquals(ServerProtocol.WEBDAV, rcloneConfigManager.loadConfig().rclone.protocol)
         collectJob.cancel()
     }
 
@@ -334,7 +334,7 @@ class DashboardViewModelTest {
 
         viewModel.generateCredentials()
 
-        val config = viewModel.uiState.value.config!!
+        val config = viewModel.uiState.value.config!!.rclone
         assertFalse(config.isPasswordless)
         assertEquals(ServerCredentialsGenerator.DEFAULT_USER_NAME, config.userName)
 
@@ -350,7 +350,7 @@ class DashboardViewModelTest {
 
         viewModel.updatePassThroughCredentials()
 
-        assertTrue(viewModel.uiState.value.config!!.isPasswordless)
+        assertTrue(viewModel.uiState.value.config!!.rclone.isPasswordless)
         assertFalse(viewModel.uiState.value.connections.single().url.contains("@"))
         collectJob.cancel()
     }
@@ -383,8 +383,8 @@ class DashboardViewModelTest {
 
         val state = viewModel.uiState.value
         assertEquals(ServerProtocol.NFS, state.activeProtocol)
-        assertEquals(2049, state.config?.port)
-        assertEquals(ServerProtocol.NFS, rcloneConfigManager.loadConfig().protocol)
+        assertEquals(2049, state.config?.rclone?.port)
+        assertEquals(ServerProtocol.NFS, rcloneConfigManager.loadConfig().rclone.protocol)
         collectJob.cancel()
     }
 
@@ -501,7 +501,7 @@ class DashboardViewModelTest {
         val config = viewModel.uiState.value.config!!
         // rsync gets its own plain-text pair; the rclone pair stays untouched.
         assertFalse(config.rsync.isAnonymous)
-        assertTrue("rclone credentials must not be touched", config.isPasswordless)
+        assertTrue("rclone credentials must not be touched", config.rclone.isPasswordless)
         assertTrue(viewModel.uiState.value.rsyncConnections.single().isAuthenticated)
         collectJob.cancel()
     }

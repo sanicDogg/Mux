@@ -33,7 +33,8 @@ import com.example.mux.ui.theme.spacing
  * Protocol selection plus the credential controls for the file server.
  *
  * Kept separate from the start/stop card so the protocol can be changed while the server is
- * stopped without touching process lifecycle state.
+ * stopped without touching process lifecycle state. Takes only [RcloneConfig], so it cannot
+ * accidentally render or mutate the rsync daemon's settings.
  */
 @Composable
 fun ServerSetupCard(

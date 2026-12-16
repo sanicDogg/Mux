@@ -27,7 +27,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.mux.R
-import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerProtocol
 import com.example.mux.ui.theme.MuxTheme
 import com.example.mux.ui.theme.spacing
@@ -35,14 +35,19 @@ import com.example.mux.ui.theme.spacing
 /**
  * Settings for the standalone rsync daemon.
  *
- * Its own card because it is its own process: the module name and credential pair have no effect
- * on the rclone file server, and sharing one form would imply otherwise. The port is shown but
- * not editable — `rsync --daemon` takes it from `rsyncd.conf`, and it is pinned to
- * [ServerProtocol.RSYNC]'s own port rather than the port configured for the rclone server.
+ * Its own card because it is its own process, and it takes [RsyncSettings] rather than the whole
+ * snapshot: the module name, folder and plain-text credential pair have no effect on the rclone
+ * file server, and this card cannot reach them. The port is shown but not editable —
+ * `rsync --daemon` takes it from `rsyncd.conf`, and it is pinned to [ServerProtocol.RSYNC]'s own
+ * port rather than the port configured for the rclone server.
+ *
+ * @param config the daemon's settings.
+ * @param fallbackRootPath the file server's root, shown when this module inherits it.
  */
 @Composable
 fun RsyncSetupCard(
-    config: RcloneConfig,
+    config: RsyncSettings,
+    fallbackRootPath: String,
     isDaemonRunning: Boolean,
     onModuleNameChanged: (String) -> Unit,
     onFolderChanged: (String?) -> Unit,
@@ -57,13 +62,13 @@ fun RsyncSetupCard(
 
     // Local draft so each keystroke does not hit disk; committed when the field loses focus or
     // the user presses Done, matching the endpoint fields in Settings.
-    var moduleInput by remember(config.rsync.moduleName) {
-        mutableStateOf(config.rsync.moduleName)
+    var moduleInput by remember(config.moduleName) {
+        mutableStateOf(config.moduleName)
     }
 
     fun commitModule(name: String) {
         val trimmed = name.trim()
-        if (trimmed.isNotEmpty() && trimmed != config.rsync.moduleName) {
+        if (trimmed.isNotEmpty() && trimmed != config.moduleName) {
             onModuleNameChanged(trimmed)
         }
     }
@@ -122,7 +127,7 @@ fun RsyncSetupCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (moduleInput.isNotEmpty() && moduleInput != config.rsync.moduleName) {
+            if (moduleInput.isNotEmpty() && moduleInput != config.moduleName) {
                 // Applies the change without waiting for the field to lose focus.
                 TextButton(onClick = { commitModule(moduleInput); focusManager.clearFocus() }) {
                     Text(stringResource(R.string.rsync_module_apply))
@@ -131,6 +136,7 @@ fun RsyncSetupCard(
 
             RsyncFolderBlock(
                 config = config,
+                fallbackRootPath = fallbackRootPath,
                 isDaemonRunning = isDaemonRunning,
                 onChangeClick = { isPickingFolder = true },
                 onResetClick = { onFolderChanged(null) },
@@ -146,7 +152,7 @@ fun RsyncSetupCard(
 
     if (isPickingFolder) {
         FolderPickerDialog(
-            initialPath = config.rsyncRootPath,
+            initialPath = config.rootPath(fallbackRootPath),
             onDismiss = { isPickingFolder = false },
             onSelect = { path ->
                 isPickingFolder = false
@@ -164,13 +170,14 @@ fun RsyncSetupCard(
  */
 @Composable
 private fun RsyncFolderBlock(
-    config: RcloneConfig,
+    config: RsyncSettings,
+    fallbackRootPath: String,
     isDaemonRunning: Boolean,
     onChangeClick: () -> Unit,
     onResetClick: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
-    val isInherited = config.rsync.path.isNullOrBlank()
+    val isInherited = config.path.isNullOrBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
         Text(
@@ -179,7 +186,7 @@ private fun RsyncFolderBlock(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = config.rsyncRootPath,
+            text = config.rootPath(fallbackRootPath),
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurface,
@@ -207,14 +214,14 @@ private fun RsyncFolderBlock(
 
 @Composable
 private fun RsyncCredentialsBlock(
-    config: RcloneConfig,
+    config: RsyncSettings,
     onGenerateCredentials: () -> Unit,
     onClearCredentials: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
 
     Column(verticalArrangement = Arrangement.spacedBy(spacing.microGap)) {
-        if (config.rsync.isAnonymous) {
+        if (config.isAnonymous) {
             Text(
                 text = stringResource(R.string.rsync_credentials_none),
                 style = MaterialTheme.typography.bodySmall,
@@ -224,7 +231,7 @@ private fun RsyncCredentialsBlock(
             Text(
                 text = stringResource(
                     R.string.credentials_user_format,
-                    config.rsync.userName.orEmpty(),
+                    config.userName.orEmpty(),
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
@@ -236,7 +243,7 @@ private fun RsyncCredentialsBlock(
             TextButton(onClick = onGenerateCredentials) {
                 Text(stringResource(R.string.credentials_generate))
             }
-            if (!config.rsync.isAnonymous) {
+            if (!config.isAnonymous) {
                 TextButton(onClick = onClearCredentials) {
                     Text(stringResource(R.string.rsync_make_anonymous))
                 }
@@ -250,10 +257,8 @@ private fun RsyncCredentialsBlock(
 private fun RsyncSetupCardAnonymousPreview() {
     MuxTheme(dynamicColor = false) {
         RsyncSetupCard(
-            config = RcloneConfig(
-                rootPath = "/storage/emulated/0",
-                protocol = ServerProtocol.SFTP,
-            ),
+            config = RsyncSettings(),
+            fallbackRootPath = "/storage/emulated/0",
             isDaemonRunning = false,
             onModuleNameChanged = {},
             onFolderChanged = {},
@@ -269,13 +274,11 @@ private fun RsyncSetupCardAnonymousPreview() {
 private fun RsyncSetupCardOwnFolderPreview() {
     MuxTheme(dynamicColor = false) {
         RsyncSetupCard(
-            config = RcloneConfig(
-                rootPath = "/storage/emulated/0",
-                rsync = com.example.mux.process.rclone.RsyncSettings(
-                    moduleName = "photos",
-                    path = "/storage/emulated/0/DCIM/Camera",
-                ),
+            config = RsyncSettings(
+                moduleName = "photos",
+                path = "/storage/emulated/0/DCIM/Camera",
             ),
+            fallbackRootPath = "/storage/emulated/0",
             isDaemonRunning = false,
             onModuleNameChanged = {},
             onFolderChanged = {},
@@ -291,14 +294,12 @@ private fun RsyncSetupCardOwnFolderPreview() {
 private fun RsyncSetupCardAuthenticatedPreview() {
     MuxTheme(dynamicColor = false) {
         RsyncSetupCard(
-            config = RcloneConfig(
-                rootPath = "/storage/emulated/0",
-                rsync = com.example.mux.process.rclone.RsyncSettings(
-                    moduleName = "photos",
-                    userName = "mux",
-                    password = "secret",
-                ),
+            config = RsyncSettings(
+                moduleName = "photos",
+                userName = "mux",
+                password = "secret",
             ),
+            fallbackRootPath = "/storage/emulated/0",
             isDaemonRunning = true,
             onModuleNameChanged = {},
             onFolderChanged = {},

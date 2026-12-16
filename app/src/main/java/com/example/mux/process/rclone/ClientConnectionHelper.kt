@@ -1,6 +1,7 @@
 package com.example.mux.process.rclone
 
 import com.example.mux.process.tuna.TunaPublicUrl
+import com.example.mux.process.tuna.TunnelProtocol
 
 /**
  * Which network the desktop client connects through.
@@ -20,6 +21,13 @@ sealed interface ConnectionRoute {
             is Tuna -> "Tuna"
         }
 }
+
+data class ClientAddress(
+    val host: String,
+    val port: Int,
+    val url: String,
+    val authority: String = "$host:$port",
+)
 
 /**
  * Everything a desktop client needs to connect, pre-formatted for the platform's UI.
@@ -68,7 +76,11 @@ enum class CommandLabel {
 /**
  * Builds ready-to-use connection details for a desktop client (macOS, Linux, Windows).
  *
- * Deliberately free of Android types so the exact strings shown to the user are unit-testable.
+ * This is the single place where a client-facing address, URL or CLI string is generated: the
+ * dashboard hint, the connection card and the copy buttons all come from here, so the exact
+ * strings shown to the user stay unit-testable.
+ *
+ * Deliberately free of Android types.
  *
  * A note on passwords: rclone wants the **obscured** form for every backend option
  * (`--webdav-pass`, `--sftp-pass`), while a URL wants the plain one. WebDAV stores the password in
@@ -92,6 +104,8 @@ object ClientConnectionHelper {
 
     const val NFS_MOUNT_POINT = "~/nfs_share"
 
+    // --- rclone file server ---------------------------------------------------------------
+
     fun forLocal(config: RcloneConfig, host: String?): ClientConnectionDetails? =
         host?.takeIf { it.isNotBlank() }?.let { build(ConnectionRoute.Local(it), config) }
 
@@ -108,82 +122,171 @@ object ClientConnectionHelper {
     ): ClientConnectionDetails? =
         forLocal(config, localHost) ?: forTuna(config, tunaEndpoint)
 
+    // --- rsync daemon ---------------------------------------------------------------------
+
+    /**
+     * The local route to the rsync daemon.
+     */
+    fun forLocal(settings: RsyncSettings, host: String?): ClientConnectionDetails? =
+        host?.takeIf { it.isNotBlank() }?.let { build(ConnectionRoute.Local(it), settings) }
+
+    fun forTuna(settings: RsyncSettings, endpoint: TunaPublicUrl?): ClientConnectionDetails? =
+        endpoint?.let { build(ConnectionRoute.Tuna(it), settings) }
+
+    fun preferred(
+        settings: RsyncSettings,
+        localHost: String?,
+        tunaEndpoint: TunaPublicUrl?,
+    ): ClientConnectionDetails? =
+        forLocal(settings, localHost) ?: forTuna(settings, tunaEndpoint)
+
+    // --- details --------------------------------------------------------------------------
+
     private fun build(route: ConnectionRoute, config: RcloneConfig): ClientConnectionDetails {
-        val userName = if (config.protocol.isRsyncDaemon) config.rsync.userName else config.userName
+        if (config.protocol == ServerProtocol.RSYNC) {
+            return build(
+                route,
+                RsyncSettings(userName = config.userName, password = config.password),
+            )
+        }
+
+        val protocol = config.protocol
+        val address = address(route, protocol, config.listeningPort)
+        val userName = config.userName
             ?.takeIf { it.isNotBlank() }
-            ?.takeIf { config.protocol.supportsAuthentication }
+            ?.takeIf { protocol.supportsAuthentication }
         val plainPassword = plainPassword(config)
-        val baseUrl = baseUrl(route, config)
 
         return ClientConnectionDetails(
             route = route,
-            protocol = config.protocol,
-            url = if (config.protocol.isRsyncDaemon) {
-                "$baseUrl/${config.rsync.safeModuleName}"
-            } else {
-                withUserInfo(baseUrl, userName, plainPassword)
-            },
-            command = command(config, baseUrl),
+            protocol = protocol,
+            url = withUserInfo(address.url, userName, plainPassword),
+            command = command(config, address),
             userName = userName,
             password = plainPassword,
-            summary = "${config.protocol.label} · ${route.label} · port ${config.listeningPort}",
+            summary = summary(route, protocol, address),
         )
     }
 
-    private fun command(config: RcloneConfig, baseUrl: String): String =
-        when (config.protocol) {
-            ServerProtocol.NFS -> buildNfsMountCommand(
-                host = baseUrl.substringBefore(":"),
-                port = config.port,
-            )
+    private fun build(
+        route: ConnectionRoute,
+        settings: RsyncSettings,
+    ): ClientConnectionDetails {
+        val protocol = ServerProtocol.RSYNC
+        val address = address(route, protocol, protocol.daemonPort)
 
-            ServerProtocol.RSYNC -> buildRsyncCommand(config, baseUrl)
+        return ClientConnectionDetails(
+            route = route,
+            protocol = protocol,
+            url = "${address.url}/${settings.safeModuleName}",
+            command = buildRsyncCommand(settings, address),
+            userName = settings.userName?.takeIf { it.isNotBlank() },
+            password = settings.password?.takeIf { it.isNotBlank() },
+            summary = summary(route, protocol, address),
+        )
+    }
 
-            ServerProtocol.WEBDAV, ServerProtocol.HTTP, ServerProtocol.SFTP ->
-                buildRcloneCommand(config, baseUrl)
+    private fun summary(
+        route: ConnectionRoute,
+        protocol: ServerProtocol,
+        address: ClientAddress,
+    ): String = "${protocol.label} · ${route.label} · port ${address.port}"
+
+    private fun address(
+        route: ConnectionRoute,
+        protocol: ServerProtocol,
+        port: Int,
+    ): ClientAddress = when (route) {
+        is ConnectionRoute.Local -> localAddress(route.host, protocol, port)
+        is ConnectionRoute.Tuna -> tunaAddress(route.endpoint, protocol, port)
+    }
+
+    private fun localAddress(host: String, protocol: ServerProtocol, port: Int): ClientAddress {
+        val scheme = protocol.clientUrlScheme
+        if (scheme == null) return ClientAddress(host, port, nfsExport(host))
+
+        return ClientAddress(host, port, "$scheme://$host:$port")
+    }
+
+    private fun tunaAddress(
+        endpoint: TunaPublicUrl,
+        protocol: ServerProtocol,
+        port: Int,
+    ): ClientAddress {
+        val url = when (protocol.tunnelProtocol) {
+            TunnelProtocol.HTTP, TunnelProtocol.HTTPS -> endpoint.url
+
+            TunnelProtocol.TCP -> {
+                val scheme = requireNotNull(protocol.clientUrlScheme) {
+                    "${protocol.label} has no client URL scheme"
+                }
+                "$scheme://${endpoint.authority}"
+            }
+
+            TunnelProtocol.UDP, null -> error("${protocol.label} cannot be tunnelled")
         }
+
+        return ClientAddress(
+            host = endpoint.host,
+            port = endpoint.port ?: port,
+            url = url,
+            authority = endpoint.authority,
+        )
+    }
+
+    private fun command(config: RcloneConfig, address: ClientAddress): String =
+        when (config.protocol) {
+            ServerProtocol.NFS -> buildNfsMountCommand(host = address.host, port = address.port)
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP, ServerProtocol.SFTP ->
+                buildRcloneCommand(config, address)
+
+            ServerProtocol.RSYNC ->
+                error("rsync is served by its own daemon; use the RsyncSettings overloads")
+        }
+
+    // --- dashboard hints ------------------------------------------------------------------
+
+    fun buildConnectionHint(config: RcloneConfig): String =
+        when (config.protocol) {
+            ServerProtocol.SFTP ->
+                "sftp -P ${config.listeningPort} ${config.userName ?: "Anonymous"}@<device-ip>"
+
+            ServerProtocol.WEBDAV, ServerProtocol.HTTP ->
+                "${config.protocol.clientUrlScheme}://<device-ip>:${config.listeningPort}"
+
+            ServerProtocol.NFS -> "mount -t nfs -o " +
+                "${nfsMountOptions(config.listeningPort)} " +
+                "<device-ip>:/ $NFS_MOUNT_POINT"
+
+            // The rclone server never serves rsync; see the RsyncSettings overload.
+            ServerProtocol.RSYNC -> buildConnectionHint(RsyncSettings())
+        }
+
+    /** One-line hint for the rsync daemon, e.g. `rsync://<device-ip>:8873/mux/`. */
+    fun buildConnectionHint(settings: RsyncSettings): String =
+        "rsync://<device-ip>:${ServerProtocol.RSYNC.daemonPort}/${settings.safeModuleName}/"
+
+    // --- CLI builders ---------------------------------------------------------------------
 
     /**
      * A push to the rsync daemon, ready to paste into a shell.
+     *
+     * The destination authority comes from [address] rather than from a formatted URL, so a tunnel
+     * that announces an explicit port is honoured instead of silently replaced by the local one.
      */
     fun buildRsyncCommand(
-        config: RcloneConfig,
-        baseUrl: String,
+        settings: RsyncSettings,
+        address: ClientAddress,
         sampleSource: String = SAMPLE_SOURCE,
     ): String {
-        val userPrefix = config.userName
-            ?.takeIf { it.isNotBlank() && config.protocol.supportsAuthentication }
+        val userPrefix = settings.userName
+            ?.takeIf { it.isNotBlank() }
             ?.let { "${percentEncode(it)}@" }
             .orEmpty()
-        val destination = baseUrl.substringAfter("://")
 
         return "rsync -avh --partial --info=progress2 --modify-window=1 $sampleSource " +
-            "rsync://$userPrefix${destination}/${config.rsync.safeModuleName}/"
+            "rsync://$userPrefix${address.authority}/${settings.safeModuleName}/"
     }
-
-    private fun baseUrl(route: ConnectionRoute, config: RcloneConfig): String = when (route) {
-        is ConnectionRoute.Local -> when (config.protocol) {
-            // WebDAV and HTTP are both plain HTTP servers; a browser cannot speak sftp://.
-            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://${route.host}:${config.port}"
-            ServerProtocol.SFTP -> "sftp://${route.host}:${config.port}"
-            // An NFS export is `host:/` — the port travels in the mount options, not the address.
-            ServerProtocol.NFS -> nfsExport(route.host)
-            // The daemon's port is the protocol default, never the configured rclone port.
-            ServerProtocol.RSYNC -> "rsync://${route.host}:${config.listeningPort}"
-        }
-
-        is ConnectionRoute.Tuna -> when (config.protocol) {
-            // An HTTP tunnel terminates TLS for us, so Tuna's own URL is the one to paste.
-            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> route.endpoint.url
-            // A TCP tunnel just forwards a port; the scheme has to be rebuilt around it.
-            ServerProtocol.SFTP -> "sftp://${route.endpoint.authority}"
-            ServerProtocol.RSYNC -> "rsync://${route.endpoint.authority}"
-            // Unreachable: forTuna() refuses protocols that declare no tunnel mode.
-            ServerProtocol.NFS -> nfsExport(route.endpoint.host)
-        }
-    }
-
-    private fun nfsExport(host: String): String = "$host:/"
 
     fun buildNfsMountCommand(
         host: String,
@@ -214,18 +317,6 @@ object ClientConnectionHelper {
         add("nolock")
     }.joinToString(",")
 
-    /** Inlines credentials the way Finder, Explorer and browsers expect them. */
-    private fun withUserInfo(url: String, userName: String?, password: String?): String {
-        if ((userName == null) || (password == null)) return url
-
-        val separator = url.indexOf("://")
-        if (separator < 0) return url
-
-        val scheme = url.substring(0, separator + 3)
-        val rest = url.substring(separator + 3)
-        return "$scheme${percentEncode(userName)}:${percentEncode(password)}@$rest"
-    }
-
     /**
      * A single-line `rclone copy` for [config]'s protocol.
      *
@@ -238,10 +329,10 @@ object ClientConnectionHelper {
      */
     fun buildRcloneCommand(
         config: RcloneConfig,
-        baseUrl: String,
+        address: ClientAddress,
         sampleSource: String = SAMPLE_SOURCE,
     ): String {
-        val remote = "\":${buildRemoteSpec(config, baseUrl)}:\""
+        val remote = "\":${buildRemoteSpec(config, address)}:\""
 
         return if (config.protocol.isReadOnly) {
             "rclone copy $remote $sampleSource --transfers=$TRANSFERS -P"
@@ -251,25 +342,21 @@ object ClientConnectionHelper {
         }
     }
 
-    /** The `backend,option=value,…` body of the connection string, unquoted. */
-    private fun buildRemoteSpec(config: RcloneConfig, baseUrl: String): String {
+    private fun buildRemoteSpec(config: RcloneConfig, address: ClientAddress): String {
+        val shape = config.protocol.remoteSpec
+
         val options = buildList {
-            when (config.protocol) {
-                ServerProtocol.WEBDAV -> {
-                    add("url='${escapeOption(baseUrl)}'")
-                    // "other" makes rclone send plain, standard WebDAV verbs instead of
-                    // Nextcloud/ownCloud-specific ones.
-                    add("vendor=other")
-                }
+            val urlOption = shape.addressOption
+            if (urlOption != null) {
+                add("$urlOption='${escapeOption(address.url)}'")
 
-                // The http and sftp backends have no `vendor` concept; both take url/host+port.
-                ServerProtocol.HTTP -> add("url='${escapeOption(baseUrl)}'")
-
+                // "other" makes rclone send plain, standard WebDAV verbs instead of
+                // Nextcloud/ownCloud-specific ones. The http backend has no `vendor` concept.
+                if (shape == RemoteSpecShape.URL_WITH_VENDOR) add("vendor=other")
+            } else {
                 // These backends have no `url` option; they take the parts separately.
-                ServerProtocol.SFTP, ServerProtocol.NFS, ServerProtocol.RSYNC -> {
-                    add("host='${escapeOption(baseUrl.substringAfter("://").substringBefore(":"))}'")
-                    add("port=${config.listeningPort}")
-                }
+                add("host='${escapeOption(address.host)}'")
+                add("port=${address.port}")
             }
 
             config.userName?.takeIf { it.isNotBlank() }?.let { add("user='${escapeOption(it)}'") }
@@ -278,21 +365,20 @@ object ClientConnectionHelper {
             obscuredForBackend(config)?.let { add("pass='${escapeOption(it)}'") }
         }
 
-        return "${config.protocol.backend},${options.joinToString(",")}"
+        return "${shape.backend},${options.joinToString(",")}"
     }
+
+    // --- credentials ----------------------------------------------------------------------
 
     /** The password as a human reads it, when it can be recovered. */
     private fun plainPassword(config: RcloneConfig): String? = when (config.protocol) {
-        ServerProtocol.RSYNC -> config.rsync.password?.takeIf { it.isNotBlank() }
+        ServerProtocol.RSYNC, ServerProtocol.NFS -> null
 
-        ServerProtocol.WEBDAV, ServerProtocol.HTTP ->
-            config.password?.takeIf { it.isNotBlank() }
+        ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password?.takeIf { it.isNotBlank() }
 
         ServerProtocol.SFTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.reveal(it) }
-
-        ServerProtocol.NFS -> null
     }
 
     /**
@@ -304,13 +390,28 @@ object ClientConnectionHelper {
      */
     private fun obscuredForBackend(config: RcloneConfig): String? = when (config.protocol) {
         ServerProtocol.SFTP -> config.password?.takeIf { it.isNotBlank() }
+
         ServerProtocol.WEBDAV, ServerProtocol.HTTP -> config.password
             ?.takeIf { it.isNotBlank() }
             ?.let { ServerCredentialsGenerator.obscure(it) }
-        ServerProtocol.RSYNC -> config.rsync.password
-            ?.takeIf { it.isNotBlank() }
-            ?.let { ServerCredentialsGenerator.obscure(it) }
-        ServerProtocol.NFS -> null
+
+        ServerProtocol.RSYNC, ServerProtocol.NFS -> null
+    }
+
+    // --- formatting helpers ---------------------------------------------------------------
+
+    private fun nfsExport(host: String): String = "$host:/"
+
+    /** Inlines credentials the way Finder, Explorer and browsers expect them. */
+    private fun withUserInfo(url: String, userName: String?, password: String?): String {
+        if ((userName == null) || (password == null)) return url
+
+        val separator = url.indexOf("://")
+        if (separator < 0) return url
+
+        val scheme = url.substring(0, separator + 3)
+        val rest = url.substring(separator + 3)
+        return "$scheme${percentEncode(userName)}:${percentEncode(password)}@$rest"
     }
 
     /** Percent-encodes everything that would otherwise break an inline userinfo section. */

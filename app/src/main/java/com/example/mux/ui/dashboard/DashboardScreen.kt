@@ -41,7 +41,9 @@ import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.rclone.ClientConnectionDetails
 import com.example.mux.process.rclone.ClientConnectionHelper
 import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerProtocol
+import com.example.mux.process.rclone.ServerSettings
 import com.example.mux.service.LocalNetworkAccess
 import com.example.mux.service.SharedStorageAccess
 import com.example.mux.ui.components.ProcessStatusCard
@@ -90,7 +92,7 @@ fun DashboardScreen(
         isLocalNetworkDenied = LocalNetworkAccess.isPermissionRequired() && !isLocalNetworkGranted,
         onLocalNetworkGranted = { isLocalNetworkGranted = true },
         isSharedStorageDenied = SharedStorageAccess.isPermissionRequired() && !isSharedStorageGranted,
-        servedRoot = state.config?.rootPath,
+        servedRoot = state.config?.rclone?.rootPath,
         onOpenStorageSettings = { SharedStorageAccess.openPermissionSettings(context) },
         logs = logs,
         sourceFilter = state.sourceFilter,
@@ -131,7 +133,7 @@ fun DashboardContent(
     tunaStatus: ProcessStatus,
     rsyncStatus: ProcessStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = false),
     pendingActions: Map<ProcessTag, ProcessAction> = emptyMap(),
-    config: RcloneConfig? = null,
+    config: ServerSettings? = null,
     connections: List<ClientConnectionDetails> = emptyList(),
     rsyncConnections: List<ClientConnectionDetails> = emptyList(),
     isRestartRequired: Boolean = false,
@@ -197,17 +199,17 @@ fun DashboardContent(
 
         val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
         val useTwoColumns = windowSizeClass.isWidthAtLeastBreakpoint(600)
-        val protocol = config?.protocol ?: ServerProtocol.SFTP
-        // rsync settings live on the same config object but drive their own card.
-        val rsyncConfig = config
+        val rcloneConfig = config?.rclone
+        val rsyncConfig = config?.rsync
+        val protocol = rcloneConfig?.protocol ?: ServerProtocol.SFTP
 
-        val serverSubtitle = if (config == null) {
+        val serverSubtitle = if (rcloneConfig == null) {
             stringResource(R.string.dashboard_file_server_subtitle_stopped)
         } else {
             stringResource(
                 R.string.dashboard_file_server_subtitle_running,
                 protocol.backend,
-                config.listeningPort,
+                rcloneConfig.listeningPort,
             )
         }
         val rsyncSubtitle = if (rsyncConfig == null) {
@@ -215,7 +217,7 @@ fun DashboardContent(
         } else {
             stringResource(
                 R.string.dashboard_rsync_subtitle_running,
-                ServerProtocol.RSYNC.daemonPort,
+                rsyncConfig.port,
             )
         }
 
@@ -224,12 +226,12 @@ fun DashboardContent(
             rcloneTransport != null -> stringResource(
                 R.string.dashboard_tuna_subtitle_running,
                 rcloneTransport.value,
-                config?.listeningPort ?: protocol.defaultPort,
+                rcloneConfig?.listeningPort ?: protocol.defaultPort,
             )
             rsyncStatus.isRunning -> stringResource(
                 R.string.dashboard_tuna_subtitle_running,
                 ServerProtocol.RSYNC.tunnelProtocol?.value.orEmpty(),
-                ServerProtocol.RSYNC.daemonPort,
+                rsyncConfig?.port ?: ServerProtocol.RSYNC.daemonPort,
             )
             config == null -> stringResource(R.string.dashboard_tuna_subtitle_stopped)
             // NFS is unauthenticated, so there is no tunnel to describe.
@@ -270,9 +272,9 @@ fun DashboardContent(
             )
         }
 
-        if (config != null) {
+        if (rcloneConfig != null) {
             ServerSetupCard(
-                config = config,
+                config = rcloneConfig,
                 isServerRunning = rcloneStatus.isRunning,
                 onProtocolSelected = onProtocolSelected,
                 onGenerateCredentials = onGenerateCredentials,
@@ -301,6 +303,7 @@ fun DashboardContent(
         if (rsyncConfig != null) {
             RsyncSetupCard(
                 config = rsyncConfig,
+                fallbackRootPath = rcloneConfig?.rootPath.orEmpty(),
                 isDaemonRunning = rsyncStatus.isRunning,
                 onModuleNameChanged = onRsyncModuleNameChanged,
                 onFolderChanged = onRsyncFolderChanged,
@@ -389,20 +392,21 @@ private fun dashboardPreviewLogs(): List<ProcessLogEntry> = listOf(
 @Composable
 private fun DashboardScreenPreview() {
     MuxTheme(dynamicColor = false) {
-        val previewConfig = RcloneConfig(
+        val previewRclone = RcloneConfig(
             rootPath = "/storage/emulated/0",
             protocol = ServerProtocol.WEBDAV,
         )
+        val previewRsync = RsyncSettings()
         DashboardContent(
             rcloneStatus = ProcessStatus(tag = ProcessTag.RCLONE, isRunning = true, pid = 4321),
             rsyncStatus = ProcessStatus(tag = ProcessTag.RSYNC, isRunning = true, pid = 9876),
             tunaStatus = ProcessStatus(tag = ProcessTag.TUNA, isRunning = false, exitCode = 1),
-            config = previewConfig,
+            config = ServerSettings(rclone = previewRclone, rsync = previewRsync),
             connections = listOfNotNull(
-                ClientConnectionHelper.forLocal(previewConfig, "192.168.1.42")
+                ClientConnectionHelper.forLocal(previewRclone, "192.168.1.42")
             ),
             rsyncConnections = listOfNotNull(
-                ClientConnectionHelper.forLocal(previewConfig.asRsyncConfig, "192.168.1.42")
+                ClientConnectionHelper.forLocal(previewRsync, "192.168.1.42")
             ),
             logs = dashboardPreviewLogs(),
             sourceFilter = LogSourceFilter.ALL,

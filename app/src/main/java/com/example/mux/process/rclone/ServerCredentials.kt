@@ -25,8 +25,7 @@ data class ServerCredentials(
     fun applyTo(base: RcloneConfig): RcloneConfig = base.copy(
         userName = userName,
         password = passwordFor(base.protocol),
-    )
-}
+    )}
 
 /**
  * Generates ready-to-use Basic-Auth credentials for a publicly exposed server, and implements
@@ -57,6 +56,9 @@ object ServerCredentialsGenerator {
 
     /** AES block size, which is also the IV length rclone prepends. */
     private const val IV_LENGTH = 16
+
+    /** AES-128/192/256 key length in bytes; [CRYPT_KEY] is AES-256. */
+    private const val AES_KEY_LENGTH = 32
 
     private const val TRANSFORMATION = "AES/CTR/NoPadding"
 
@@ -113,7 +115,10 @@ object ServerCredentialsGenerator {
      * out to the real binary.
      */
     internal fun aesCtr(key: ByteArray, iv: ByteArray, input: ByteArray): ByteArray {
-        require(iv.size == IV_LENGTH) { "IV must be $IV_LENGTH bytes" }
+        require(key.size == AES_KEY_LENGTH) {
+            "key must be $AES_KEY_LENGTH bytes, was ${key.size}"
+        }
+        require(iv.size == IV_LENGTH) { "IV must be $IV_LENGTH bytes, was ${iv.size}" }
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
         }

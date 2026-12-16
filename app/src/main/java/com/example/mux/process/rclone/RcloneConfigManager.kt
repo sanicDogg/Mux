@@ -4,7 +4,11 @@ import java.io.File
 import java.util.Properties
 
 /**
- * Persists [RcloneConfig] to a properties file and prepares the served root directory.
+ * Persists [ServerSettings] to a properties file and prepares the served root directory.
+ *
+ * Every write goes through [updateConfig], which reads, transforms and writes under one lock. The
+ * dashboard updates settings from several coroutines (protocol, port, each credential card), so an
+ * unguarded read-modify-write could otherwise drop a concurrent change.
  *
  * @param baseDir app private storage root (e.g. `context.filesDir`).
  */
@@ -38,6 +42,9 @@ class RcloneConfigManager(
         }
     }
 
+    /** Guards the read-modify-write cycle in [updateConfig]. */
+    private val lock = Any()
+
     init {
         if (!configFile.exists()) {
             saveConfig(defaultConfig())
@@ -45,7 +52,9 @@ class RcloneConfigManager(
         }
     }
 
-    fun defaultConfig(): RcloneConfig = RcloneConfig(rootPath = resolveRootPath())
+    fun defaultConfig(): ServerSettings = ServerSettings(
+        rclone = RcloneConfig(rootPath = resolveRootPath()),
+    )
 
     /**
      * Picks the directory to serve: shared storage (`/storage/emulated/0`) when it is genuinely
@@ -88,65 +97,86 @@ class RcloneConfigManager(
         }
     }
 
-    fun loadConfig(): RcloneConfig {
+    // --- persistence ----------------------------------------------------------------------
+
+    fun loadConfig(): ServerSettings {
         if (!configFile.exists()) return defaultConfig()
 
         val props = Properties()
-        configFile.inputStream().use { props.load(it) }
+        configFile.inputStream().buffered().use { props.load(it) }
 
         val protocol = ServerProtocol.fromName(props.getProperty(KEY_PROTOCOL))
 
-        return RcloneConfig(
-            rootPath = props.getProperty(KEY_ROOT)?.takeIf { it.isNotBlank() }
-                ?: defaultRootDir.absolutePath,
-            protocol = protocol,
-            port = (props.getProperty(KEY_PORT) ?: props.getProperty(KEY_PORT_LEGACY))
-                ?.toIntOrNull()
-                ?: protocol.defaultPort,
-            userName = props.getProperty(KEY_USER)?.takeIf { it.isNotBlank() },
-            password = props.getProperty(KEY_PASS)?.takeIf { it.isNotBlank() },
-            vfsCacheMode = VfsCacheMode.fromValue(props.getProperty(KEY_VFS_CACHE)),
-            tunnelSubdomain = props.getProperty(KEY_TUNNEL_SUBDOMAIN)?.takeIf { it.isNotBlank() },
-            extraFlags = props.getProperty(KEY_EXTRA_FLAGS)
-                ?.split("\n")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?: emptyList(),
+        return ServerSettings(
+            rclone = RcloneConfig(
+                rootPath = props.required(KEY_ROOT) ?: defaultRootDir.absolutePath,
+                protocol = protocol,
+                port = (props.getProperty(KEY_PORT) ?: props.getProperty(KEY_PORT_LEGACY))
+                    ?.toIntOrNull()
+                    ?: protocol.defaultPort,
+                userName = props.required(KEY_USER),
+                password = props.required(KEY_PASS),
+                vfsCacheMode = VfsCacheMode.fromValue(props.getProperty(KEY_VFS_CACHE)),
+                tunnelSubdomain = props.required(KEY_TUNNEL_SUBDOMAIN),
+                extraFlags = props.getProperty(KEY_EXTRA_FLAGS)
+                    ?.split("\n")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?: emptyList(),
+            ),
             rsync = RsyncSettings(
-                moduleName = props.getProperty(KEY_RSYNC_MODULE)?.takeIf { it.isNotBlank() }
-                    ?: RcloneConfig.DEFAULT_RSYNC_MODULE,
-                path = props.getProperty(KEY_RSYNC_PATH)?.takeIf { it.isNotBlank() },
-                userName = props.getProperty(KEY_RSYNC_USER)?.takeIf { it.isNotBlank() },
-                password = props.getProperty(KEY_RSYNC_PASS)?.takeIf { it.isNotBlank() },
+                moduleName = props.required(KEY_RSYNC_MODULE) ?: RsyncSettings.DEFAULT_RSYNC_MODULE,
+                path = props.required(KEY_RSYNC_PATH),
+                userName = props.required(KEY_RSYNC_USER),
+                password = props.required(KEY_RSYNC_PASS),
+                port = props.getProperty(KEY_RSYNC_PORT)?.toIntOrNull()
+                    ?: ServerProtocol.RSYNC.daemonPort,
             ),
         )
     }
 
-    fun saveConfig(config: RcloneConfig): File {
-        if (!serverDir.exists()) {
-            serverDir.mkdirs()
-        }
-
+    fun saveConfig(settings: ServerSettings): File {
         val props = Properties().apply {
-            setProperty(KEY_ROOT, config.rootPath)
-            setProperty(KEY_PROTOCOL, config.protocol.name)
-            setProperty(KEY_PORT, config.port.toString())
-            setProperty(KEY_USER, config.userName.orEmpty())
-            setProperty(KEY_PASS, config.password.orEmpty())
-            setProperty(KEY_VFS_CACHE, config.vfsCacheMode.value)
-            setProperty(KEY_TUNNEL_SUBDOMAIN, config.tunnelSubdomain.orEmpty())
-            setProperty(KEY_EXTRA_FLAGS, config.extraFlags.joinToString("\n"))
-            setProperty(KEY_RSYNC_MODULE, config.rsync.moduleName)
-            setProperty(KEY_RSYNC_PATH, config.rsync.path.orEmpty())
-            setProperty(KEY_RSYNC_USER, config.rsync.userName.orEmpty())
-            setProperty(KEY_RSYNC_PASS, config.rsync.password.orEmpty())
+            val rclone = settings.rclone
+            setProperty(KEY_ROOT, rclone.rootPath)
+            setProperty(KEY_PROTOCOL, rclone.protocol.name)
+            setProperty(KEY_PORT, rclone.port.toString())
+            setProperty(KEY_USER, rclone.userName.orEmpty())
+            setProperty(KEY_PASS, rclone.password.orEmpty())
+            setProperty(KEY_VFS_CACHE, rclone.vfsCacheMode.value)
+            setProperty(KEY_TUNNEL_SUBDOMAIN, rclone.tunnelSubdomain.orEmpty())
+            setProperty(KEY_EXTRA_FLAGS, rclone.extraFlags.joinToString("\n"))
+
+            val rsync = settings.rsync
+            setProperty(KEY_RSYNC_MODULE, rsync.moduleName)
+            setProperty(KEY_RSYNC_PATH, rsync.path.orEmpty())
+            setProperty(KEY_RSYNC_USER, rsync.userName.orEmpty())
+            setProperty(KEY_RSYNC_PASS, rsync.password.orEmpty())
+            setProperty(KEY_RSYNC_PORT, rsync.port.toString())
         }
 
-        configFile.outputStream().use { props.store(it, "Generated by Mux RcloneConfigManager") }
+        serverDir.mkdirs()
+        configFile.outputStream().buffered()
+            .use { props.store(it, "Generated by Mux RcloneConfigManager") }
         return configFile
     }
 
+    fun updateConfig(transform: (ServerSettings) -> ServerSettings): ServerSettings =
+        synchronized(lock) {
+            val updated = transform(loadConfig())
+            saveConfig(updated)
+            updated
+        }
+
+    fun updateRclone(transform: (RcloneConfig) -> RcloneConfig): ServerSettings =
+        updateConfig { it.copy(rclone = transform(it.rclone)) }
+
+    fun updateRsync(transform: (RsyncSettings) -> RsyncSettings): ServerSettings =
+        updateConfig { it.copy(rsync = transform(it.rsync)) }
+
     fun readConfig(): String = if (configFile.exists()) configFile.readText() else ""
+
+    // --- rclone server --------------------------------------------------------------------
 
     /**
      * Switches the served protocol.
@@ -156,79 +186,79 @@ class RcloneConfigManager(
      * encoding is protocol-specific (SFTP needs the obscured form, WebDAV the plain text), and a
      * port left at 2022 while serving WebDAV would make the tunnel forward to a dead port.
      */
-    fun updateProtocol(protocol: ServerProtocol): RcloneConfig {
-        val current = loadConfig()
-        if (current.protocol == protocol) return current
-
-        val port = if (current.port == current.protocol.defaultPort) protocol.defaultPort else current.port
-        val updated = current.copy(
-            protocol = protocol,
-            port = port,
-            password = null,
-        )
-        saveConfig(updated)
-        return updated
+    fun updateProtocol(protocol: ServerProtocol): ServerSettings = updateRclone { current ->
+        if (current.protocol == protocol) {
+            current
+        } else {
+            current.copy(
+                protocol = protocol,
+                port = if (current.port == current.protocol.defaultPort) {
+                    protocol.defaultPort
+                } else {
+                    current.port
+                },
+                password = null,
+            )
+        }
     }
 
-    fun updatePort(newPort: Int): RcloneConfig {
-        val updated = loadConfig().copy(port = newPort)
-        saveConfig(updated)
-        return updated
-    }
+    fun updatePort(newPort: Int): ServerSettings =
+        updateRclone { it.copy(port = newPort) }
 
-    fun updateRootPath(newRootPath: String): RcloneConfig {
-        val updated = loadConfig().copy(rootPath = newRootPath)
-        saveConfig(updated)
-        return updated
-    }
+    fun updateRootPath(newRootPath: String): ServerSettings =
+        updateRclone { it.copy(rootPath = newRootPath) }
 
-    fun updateCredentials(userName: String?, password: String?): RcloneConfig {
-        val updated = loadConfig().copy(
-            userName = userName?.takeIf { it.isNotBlank() },
-            password = password?.takeIf { it.isNotBlank() },
-        )
-        saveConfig(updated)
-        return updated
-    }
+    fun updateCredentials(userName: String?, password: String?): ServerSettings =
+        updateRclone {
+            it.copy(
+                userName = userName.normalized(),
+                password = password.normalized(),
+            )
+        }
 
-    fun updateVfsCacheMode(mode: VfsCacheMode): RcloneConfig {
-        val updated = loadConfig().copy(vfsCacheMode = mode)
-        saveConfig(updated)
-        return updated
-    }
+    /** Applies [credentials] encoded for the current protocol. */
+    fun updateCredentials(credentials: ServerCredentials): ServerSettings =
+        updateRclone { credentials.applyTo(it) }
 
-    fun updateTunnelSubdomain(subdomain: String?): RcloneConfig {
-        val updated = loadConfig().copy(tunnelSubdomain = subdomain?.takeIf { it.isNotBlank() })
-        saveConfig(updated)
-        return updated
-    }
+    fun updateVfsCacheMode(mode: VfsCacheMode): ServerSettings =
+        updateRclone { it.copy(vfsCacheMode = mode) }
+
+    fun updateTunnelSubdomain(subdomain: String?): ServerSettings =
+        updateRclone { it.copy(tunnelSubdomain = subdomain.normalized()) }
+
+    // --- rsync daemon ---------------------------------------------------------------------
+
+    fun updateRsyncModuleName(name: String): ServerSettings =
+        updateRsync { it.copy(moduleName = name) }
+
+    fun updateRsyncPath(path: String?): ServerSettings =
+        updateRsync { it.copy(path = path.normalized()) }
+
+    fun updateRsyncCredentials(userName: String?, password: String?): ServerSettings =
+        updateRsync {
+            it.copy(
+                userName = userName.normalized(),
+                password = password.normalized(),
+            )
+        }
+
+    // --- validation -----------------------------------------------------------------------
 
     /** A port must be in the unprivileged range and the root path must be usable. */
-    fun validateConfig(config: RcloneConfig): Boolean {
-        if (!config.protocol.isRsyncDaemon && config.port !in RcloneConfig.PORT_RANGE) return false
-        if (config.rootPath.isBlank()) return false
-        return File(config.rootPath).exists() || File(config.rootPath).mkdirs()
+    fun validateConfig(settings: ServerSettings): Boolean {
+        val rclone = settings.rclone
+        if (!rclone.protocol.isRsyncDaemon && rclone.port !in RcloneConfig.PORT_RANGE) return false
+        if (rclone.rootPath.isBlank()) return false
+        return File(rclone.rootPath).exists() || File(rclone.rootPath).mkdirs()
     }
 
-    fun updateRsync(settings: RsyncSettings): RcloneConfig {
-        val updated = loadConfig().copy(rsync = settings)
-        saveConfig(updated)
-        return updated
+    /** Validates the rsync daemon's own module folder and port. */
+    fun validateRsync(settings: ServerSettings): Boolean {
+        val rsync = settings.rsync
+        if (rsync.port !in RcloneConfig.PORT_RANGE) return false
+        val moduleRoot = File(rsync.rootPath(settings.rclone.rootPath))
+        return moduleRoot.isDirectory && moduleRoot.canRead()
     }
-
-    fun updateRsyncModuleName(name: String): RcloneConfig =
-        updateRsync(loadConfig().rsync.copy(moduleName = name))
-
-    fun updateRsyncPath(path: String?): RcloneConfig =
-        updateRsync(loadConfig().rsync.copy(path = path?.takeIf { it.isNotBlank() }))
-
-    fun updateRsyncCredentials(userName: String?, password: String?): RcloneConfig =
-        updateRsync(
-            loadConfig().rsync.copy(
-                userName = userName?.takeIf { it.isNotBlank() },
-                password = password?.takeIf { it.isNotBlank() },
-            )
-        )
 
     companion object {
         val SHARED_STORAGE_ROOT = File("/storage/emulated/0")
@@ -247,5 +277,11 @@ class RcloneConfigManager(
         private const val KEY_RSYNC_PATH = "rsyncPath"
         private const val KEY_RSYNC_USER = "rsyncUser"
         private const val KEY_RSYNC_PASS = "rsyncPass"
+        private const val KEY_RSYNC_PORT = "rsyncPort"
+
+        private fun Properties.required(key: String): String? =
+            getProperty(key)?.takeIf { it.isNotBlank() }
+
+        private fun String?.normalized(): String? = this?.takeIf { it.isNotBlank() }
     }
 }

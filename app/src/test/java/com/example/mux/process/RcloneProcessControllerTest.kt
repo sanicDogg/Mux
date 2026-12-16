@@ -2,10 +2,12 @@ package com.example.mux.process
 
 import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
+import com.example.mux.process.rclone.ClientConnectionHelper
 import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RcloneProcessController
 import com.example.mux.process.rclone.ServerProtocol
+import com.example.mux.process.rclone.ServerSettings
 import com.example.mux.process.rclone.VfsCacheMode
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.tuna.TunnelProtocol
@@ -52,19 +54,24 @@ class RcloneProcessControllerTest {
         )
     }
 
+    /** Every factory below wraps the rclone half in a snapshot, as production callers do. */
     private fun webdavConfig(
         userName: String? = null,
         password: String? = null,
         port: Int = ServerProtocol.WEBDAV.defaultPort,
         extraFlags: List<String> = emptyList(),
-    ) = RcloneConfig(
-        rootPath = tempFolder.root.absolutePath,
-        protocol = ServerProtocol.WEBDAV,
-        port = port,
-        userName = userName,
-        password = password,
-        extraFlags = extraFlags,
+    ) = settings(
+        RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            protocol = ServerProtocol.WEBDAV,
+            port = port,
+            userName = userName,
+            password = password,
+            extraFlags = extraFlags,
+        )
     )
+
+    private fun settings(rclone: RcloneConfig) = ServerSettings(rclone = rclone)
 
     private fun valueOf(command: List<String>, flag: String): String? =
         command.indexOf(flag).takeIf { it >= 0 }?.let { command.getOrNull(it + 1) }
@@ -74,13 +81,15 @@ class RcloneProcessControllerTest {
         password: String? = null,
         port: Int = ServerProtocol.HTTP.defaultPort,
         extraFlags: List<String> = emptyList(),
-    ) = RcloneConfig(
-        rootPath = tempFolder.root.absolutePath,
-        protocol = ServerProtocol.HTTP,
-        port = port,
-        userName = userName,
-        password = password,
-        extraFlags = extraFlags,
+    ) = settings(
+        RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            protocol = ServerProtocol.HTTP,
+            port = port,
+            userName = userName,
+            password = password,
+            extraFlags = extraFlags,
+        )
     )
 
     private fun nfsConfig(
@@ -88,14 +97,25 @@ class RcloneProcessControllerTest {
         password: String? = null,
         port: Int = ServerProtocol.NFS.defaultPort,
         extraFlags: List<String> = emptyList(),
-    ) = RcloneConfig(
-        rootPath = tempFolder.root.absolutePath,
-        protocol = ServerProtocol.NFS,
-        port = port,
-        userName = userName,
-        password = password,
-        extraFlags = extraFlags,
+    ) = settings(
+        RcloneConfig(
+            rootPath = tempFolder.root.absolutePath,
+            protocol = ServerProtocol.NFS,
+            port = port,
+            userName = userName,
+            password = password,
+            extraFlags = extraFlags,
+        )
     )
+
+    /** The default SFTP server used by the regression tests. */
+    private fun sftpConfig() = settings(RcloneConfig(rootPath = tempFolder.root.absolutePath))
+
+    private fun withCacheMode(settings: ServerSettings, mode: VfsCacheMode) =
+        settings.copy(rclone = settings.rclone.copy(vfsCacheMode = mode))
+
+    private fun withSubdomain(settings: ServerSettings) =
+        settings.copy(rclone = settings.rclone.copy(tunnelSubdomain = "my-mux"))
 
     // --- NFS backend --------------------------------------------------------------------
 
@@ -138,21 +158,21 @@ class RcloneProcessControllerTest {
     fun `NFS lifts the default off cache mode to writes`() {
         // rclone logs "NFS writes don't work without a cache, the filesystem will be served
         // read-only" and wraps the export read-only unless HaveWrites() — writes or full.
-        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.OFF))
+        val command = rcloneController.buildCommand(withCacheMode(nfsConfig(), VfsCacheMode.OFF))
 
         assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
     }
 
     @Test
     fun `NFS lifts the minimal cache mode too`() {
-        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.MINIMAL))
+        val command = rcloneController.buildCommand(withCacheMode(nfsConfig(), VfsCacheMode.MINIMAL))
 
         assertEquals("writes", valueOf(command, "--vfs-cache-mode"))
     }
 
     @Test
     fun `NFS keeps an explicit full cache mode`() {
-        val command = rcloneController.buildCommand(nfsConfig().copy(vfsCacheMode = VfsCacheMode.FULL))
+        val command = rcloneController.buildCommand(withCacheMode(nfsConfig(), VfsCacheMode.FULL))
 
         assertEquals("full", valueOf(command, "--vfs-cache-mode"))
     }
@@ -162,13 +182,21 @@ class RcloneProcessControllerTest {
         // The constraint is NFS-only; SFTP and WebDAV have real write paths without a cache.
         assertEquals(
             "off",
-            valueOf(rcloneController.buildCommand(webdavConfig().copy(vfsCacheMode = VfsCacheMode.OFF)), "--vfs-cache-mode"),
+            valueOf(
+                rcloneController.buildCommand(withCacheMode(webdavConfig(), VfsCacheMode.OFF)),
+                "--vfs-cache-mode",
+            ),
         )
         assertEquals(
             "off",
             valueOf(
                 rcloneController.buildCommand(
-                    RcloneConfig(rootPath = tempFolder.root.absolutePath, vfsCacheMode = VfsCacheMode.OFF)
+                    settings(
+                        RcloneConfig(
+                            rootPath = tempFolder.root.absolutePath,
+                            vfsCacheMode = VfsCacheMode.OFF,
+                        )
+                    )
                 ),
                 "--vfs-cache-mode",
             ),
@@ -180,7 +208,7 @@ class RcloneProcessControllerTest {
         // Read-only serving was removed: every protocol is served writable.
         listOf(nfsConfig(), webdavConfig(), httpConfig()).forEach { config ->
             assertFalse(
-                "${config.protocol.label} must not be served read-only",
+                "${config.rclone.protocol.label} must not be served read-only",
                 rcloneController.buildCommand(config).contains("--read-only"),
             )
         }
@@ -195,12 +223,12 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildConnectionHint renders a mount command for NFS`() {
+    fun `connection hint renders a mount command for NFS`() {
         assertEquals(
             "mount -t nfs -o " +
                 "port=2049,mountport=2049,nfsvers=3,tcp,resvport,nolock " +
                 "<device-ip>:/ ~/nfs_share",
-            rcloneController.buildConnectionHint(nfsConfig()),
+            ClientConnectionHelper.buildConnectionHint(nfsConfig().rclone),
         )
     }
 
@@ -260,10 +288,10 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildConnectionHint renders a browser url for HTTP`() {
+    fun `connection hint renders a browser url for HTTP`() {
         assertEquals(
             "http://<device-ip>:8080",
-            rcloneController.buildConnectionHint(httpConfig()),
+            ClientConnectionHelper.buildConnectionHint(httpConfig().rclone),
         )
     }
 
@@ -353,9 +381,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `buildCommand produces rclone serve sftp invocation`() {
-        val command = rcloneController.buildCommand(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        )
+        val command = rcloneController.buildCommand(sftpConfig())
 
         assertEquals("serve", command[1])
         assertEquals("sftp", command[2])
@@ -364,9 +390,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `buildCommand adds no-auth for SFTP when no credentials are configured`() {
-        val command = rcloneController.buildCommand(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        )
+        val command = rcloneController.buildCommand(sftpConfig())
 
         assertTrue(command.contains("--no-auth"))
         // --buffer-size is a WebDAV-only tuning flag here; SFTP keeps its previous argv.
@@ -376,9 +400,11 @@ class RcloneProcessControllerTest {
     @Test
     fun `buildCommand omits no-auth for SFTP when authorized-keys is supplied`() {
         val command = rcloneController.buildCommand(
-            RcloneConfig(
-                rootPath = tempFolder.root.absolutePath,
-                extraFlags = listOf("--authorized-keys", "/data/keys/authorized_keys"),
+            settings(
+                RcloneConfig(
+                    rootPath = tempFolder.root.absolutePath,
+                    extraFlags = listOf("--authorized-keys", "/data/keys/authorized_keys"),
+                )
             )
         )
 
@@ -389,12 +415,14 @@ class RcloneProcessControllerTest {
     @Test
     fun `buildCommand includes SFTP credentials and cache flags`() {
         val command = rcloneController.buildCommand(
-            RcloneConfig(
-                rootPath = tempFolder.root.absolutePath,
-                port = 2222,
-                userName = "muxuser",
-                password = "obscured-secret",
-                vfsCacheMode = VfsCacheMode.WRITES,
+            settings(
+                RcloneConfig(
+                    rootPath = tempFolder.root.absolutePath,
+                    port = 2222,
+                    userName = "muxuser",
+                    password = "obscured-secret",
+                    vfsCacheMode = VfsCacheMode.WRITES,
+                )
             )
         )
 
@@ -418,9 +446,7 @@ class RcloneProcessControllerTest {
 
     @Test
     fun `tunnelConfig forwards the SFTP port over TCP`() {
-        val tunnel = rcloneController.tunnelConfig(
-            RcloneConfig(rootPath = tempFolder.root.absolutePath)
-        )!!
+        val tunnel = rcloneController.tunnelConfig(sftpConfig())!!
 
         assertEquals(TunnelProtocol.TCP, tunnel.protocol)
         assertEquals(2022, tunnel.localPort)
@@ -429,7 +455,7 @@ class RcloneProcessControllerTest {
     @Test
     fun `tunnelConfig follows a custom port and subdomain`() {
         val tunnel = rcloneController.tunnelConfig(
-            webdavConfig(port = 9000).copy(tunnelSubdomain = "my-mux")
+            withSubdomain(webdavConfig(port = 9000))
         )!!
 
         assertEquals(9000, tunnel.localPort)
@@ -460,16 +486,18 @@ class RcloneProcessControllerTest {
     }
 
     @Test
-    fun `buildConnectionHint reflects the active protocol`() {
+    fun `buildConnectionHint is owned by the connection helper`() {
+        // The hint is generated next to the real connection strings, so the placeholder shape and
+        // the copyable one cannot drift apart.
         assertEquals(
             "sftp -P 2022 muxuser@<device-ip>",
-            rcloneController.buildConnectionHint(
+            ClientConnectionHelper.buildConnectionHint(
                 RcloneConfig(rootPath = "/tmp", userName = "muxuser")
             ),
         )
         assertEquals(
             "http://<device-ip>:8080",
-            rcloneController.buildConnectionHint(webdavConfig()),
+            ClientConnectionHelper.buildConnectionHint(webdavConfig().rclone),
         )
     }
 }

@@ -6,6 +6,7 @@ import com.example.mux.process.rclone.RcloneConfig
 import com.example.mux.process.rclone.RcloneConfigManager
 import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerProtocol
+import com.example.mux.process.rclone.ServerSettings
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.rsync.RsyncDaemonController
 import com.example.mux.process.tuna.TunnelProtocol
@@ -54,15 +55,19 @@ class RsyncDaemonControllerTest {
         controller = controllerWith(null)
     }
 
+    /** A snapshot whose rclone half is deliberately unrelated to the daemon's settings. */
     private fun rsyncConfig(
         userName: String? = null,
         password: String? = null,
-        module: String = RcloneConfig.DEFAULT_RSYNC_MODULE,
-    ) = RcloneConfig(
-        rootPath = tempFolder.root.absolutePath,
-        protocol = ServerProtocol.RSYNC,
+        module: String = RsyncSettings.DEFAULT_RSYNC_MODULE,
+    ) = ServerSettings(
+        rclone = RcloneConfig(rootPath = tempFolder.root.absolutePath),
         rsync = RsyncSettings(moduleName = module, userName = userName, password = password),
     )
+
+    /** Replaces only the daemon half of a snapshot. */
+    private fun ServerSettings.withRsync(transform: (RsyncSettings) -> RsyncSettings) =
+        copy(rsync = transform(rsync))
 
     // --- config file ---------------------------------------------------------------------
 
@@ -79,7 +84,7 @@ class RsyncDaemonControllerTest {
         // The daemon reads its port from rsyncd.conf, so a stale 8080 from a previous WebDAV
         // selection must never leak in.
         val body = controller.buildConfigFile(
-            rsyncConfig().copy(port = 8080)
+            rsyncConfig().copy(rclone = RcloneConfig(rootPath = tempFolder.root.absolutePath, port = 8080))
         )
 
         assertTrue(body.contains("port = 8873"))
@@ -108,8 +113,11 @@ class RsyncDaemonControllerTest {
         // the rclone card has selected. With HTTP/WebDAV selected that is 8080, so rsyncd
         // listened on 8080 while the dashboard advertised 8873 and every client hit a closed port.
         val config = rsyncConfig().copy(
-            protocol = ServerProtocol.HTTP,
-            port = 8080,
+            rclone = RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                protocol = ServerProtocol.HTTP,
+                port = 8080,
+            ),
         )
 
         val command = controller.buildCommand(ServerProtocol.RSYNC.daemonPort)
@@ -246,7 +254,14 @@ class RsyncDaemonControllerTest {
     @Test
     fun `tunnelConfig forwards the daemon port over raw TCP`() {
         // rsync speaks its own binary protocol, so an HTTP tunnel cannot carry it.
-        val tunnel = controller.tunnelConfig(rsyncConfig().copy(tunnelSubdomain = "my-mux"))
+        val tunnel = controller.tunnelConfig(
+            rsyncConfig().copy(
+                rclone = RcloneConfig(
+                    rootPath = tempFolder.root.absolutePath,
+                    tunnelSubdomain = "my-mux",
+                )
+            )
+        )
 
         assertEquals(TunnelProtocol.TCP, tunnel.protocol)
         assertEquals(8873, tunnel.localPort)
@@ -269,18 +284,31 @@ class RsyncDaemonControllerTest {
 
     @Test
     fun `validateConfig accepts the rsync daemon port`() {
-        // The rsync port is below the unprivileged range rclone backends are validated against, but
-        // the daemon's legitimate default and comes from rsyncd.conf, not the port field.
         assertTrue(configManager.validateConfig(rsyncConfig()))
-        assertTrue(rsyncConfig().copy(port = 88873).listeningPort == 8873)
+    }
+
+    @Test
+    fun `the daemon port is independent of the rclone server port`() {
+        // 8873 is below the unprivileged range rclone backends are validated against, so the two
+        // ports must never be conflated: the daemon's comes from RsyncSettings, the server's from
+        // RcloneConfig.
+        val settings = rsyncConfig().copy(
+            rclone = RcloneConfig(rootPath = tempFolder.root.absolutePath, port = 8080),
+        )
+
+        assertEquals(8873, settings.rsync.port)
+        assertEquals(8080, settings.rclone.listeningPort)
+        assertEquals("listeningPort follows the rclone server port", 8080, settings.rclone.listeningPort)
     }
 
     @Test
     fun `validateConfig still rejects an out-of-range rclone port`() {
-        val bad = RcloneConfig(
-            rootPath = tempFolder.root.absolutePath,
-            protocol = ServerProtocol.WEBDAV,
-            port = 22,
+        val bad = ServerSettings(
+            rclone = RcloneConfig(
+                rootPath = tempFolder.root.absolutePath,
+                protocol = ServerProtocol.WEBDAV,
+                port = 22,
+            ),
         )
         assertFalse(configManager.validateConfig(bad))
     }
@@ -296,15 +324,12 @@ class RsyncDaemonControllerTest {
     @Test
     fun `module exports the configured rsync folder, not the file server root`() {
         val ownFolder = tempFolder.newFolder("Camera")
-        val config = rsyncConfig().copy(
-            rootPath = tempFolder.root.absolutePath,
-            rsync = RsyncSettings(path = ownFolder.absolutePath),
-        )
+        val config = rsyncConfig().withRsync { it.copy(path = ownFolder.absolutePath) }
 
         val body = controller.buildConfigFile(config)
 
         assertTrue(body.contains("path = ${ownFolder.absolutePath}"))
-        assertEquals(tempFolder.root.absolutePath, config.rootPath)
+        assertEquals(tempFolder.root.absolutePath, config.rclone.rootPath)
     }
 
     @Test
@@ -312,16 +337,21 @@ class RsyncDaemonControllerTest {
         val config = rsyncConfig()
 
         assertNull(config.rsync.path)
-        assertEquals(config.rootPath, config.rsyncRootPath)
-        assertTrue(controller.buildConfigFile(config).contains("path = ${config.rootPath}"))
+        assertEquals(
+            config.rclone.rootPath,
+            config.rsync.rootPath(config.rclone.rootPath),
+        )
+        assertTrue(
+            controller.buildConfigFile(config).contains("path = ${config.rclone.rootPath}")
+        )
     }
 
     @Test
-    fun `rsync-shaped config carries the module folder, not the server root`() {
+    fun `rsync settings resolve their own folder without the file server root`() {
         val ownFolder = tempFolder.newFolder("Photos")
-        val config = rsyncConfig().copy(rsync = RsyncSettings(path = ownFolder.absolutePath))
+        val rsync = RsyncSettings(path = ownFolder.absolutePath)
 
-        assertEquals(ownFolder.absolutePath, config.asRsyncConfig.rootPath)
+        assertEquals(ownFolder.absolutePath, rsync.rootPath("/some/server/root"))
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.example.mux.process
 
 import com.example.mux.process.rclone.RcloneConfig
+import com.example.mux.process.rclone.RsyncSettings
 import com.example.mux.process.rclone.ServerCredentialsGenerator
 import com.example.mux.process.rclone.ServerProtocol
 import org.junit.Assert.assertEquals
@@ -13,21 +14,22 @@ import org.junit.Test
 class ServerCredentialsTest {
 
     /**
-     * NIST SP 800-38A, F.5.1 "CTR-AES128.Encrypt":
-     * key 2b7e151628aed2a6abf7158809cf4f3c, IV f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff.
+     * NIST SP 800-38A, F.5.5 "CTR-AES256.Encrypt":
+     * key 603deb10…14dff4, IV f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff.
      *
-     * Proves the cipher name, key size and IV wiring are correct — the parts that would
-     * silently produce values rclone cannot decrypt.
+     * The AES-256 vector is the relevant one: rclone's `cryptKey` is 32 bytes, and `aesCtr` now
+     * rejects any other length. This proves the cipher name, key size and IV wiring are correct —
+     * the parts that would silently produce values rclone cannot decrypt.
      */
     @Test
     fun `aes ctr matches the NIST SP 800-38A vector`() {
-        val key = hex("2b7e151628aed2a6abf7158809cf4f3c")
+        val key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
         val iv = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
         val plain = hex("6bc1bee22e409f96e93d7e117393172a")
 
         val cipher = ServerCredentialsGenerator.aesCtr(key, iv, plain)
 
-        assertEquals("874d6191b620e3261bef6864990db6ce", cipher.toHex())
+        assertEquals("601ec313775789a5b7a7f504bbf3d228", cipher.toHex())
     }
 
     @Test
@@ -147,11 +149,29 @@ class ServerCredentialsTest {
     }
 
     @Test
-    fun `isPasswordless is true only when both halves are blank`() {
+    fun `isPasswordless is true when either half is blank`() {
+        // rclone serves anonymously unless BOTH --user and --pass can be emitted, so a single
+        // missing half is just as anonymous as neither.
         assertTrue(RcloneConfig("/tmp").isPasswordless)
         assertTrue(RcloneConfig("/tmp", userName = " ", password = "").isPasswordless)
-        assertFalse(RcloneConfig("/tmp", userName = "mux").isPasswordless)
-        assertFalse(RcloneConfig("/tmp", password = "secret").isPasswordless)
+        assertTrue(RcloneConfig("/tmp", userName = "mux").isPasswordless)
+        assertTrue(RcloneConfig("/tmp", password = "secret").isPasswordless)
+        assertFalse(RcloneConfig("/tmp", userName = "mux", password = "secret").isPasswordless)
+    }
+
+    @Test
+    fun `isAnonymous mirrors isPasswordless for the rsync daemon`() {
+        assertTrue(RsyncSettings().isAnonymous)
+        assertTrue(RsyncSettings(userName = "mux").isAnonymous)
+        assertTrue(RsyncSettings(password = "secret").isAnonymous)
+        assertFalse(RsyncSettings(userName = "mux", password = "secret").isAnonymous)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `aesCtr rejects a key that is not 32 bytes`() {
+        // The key is rclone's fixed cryptKey; a shorter one makes Cipher throw an opaque
+        // InvalidKeyException, so the length is checked up front.
+        ServerCredentialsGenerator.aesCtr(ByteArray(16), ByteArray(16), byteArrayOf(0x00))
     }
 
     private fun base(protocol: ServerProtocol) = RcloneConfig(rootPath = "/tmp", protocol = protocol)

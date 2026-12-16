@@ -31,7 +31,8 @@ class RcloneProcessController(
      * with `unknown flag` before binding the port, so a flag borrowed from another subcommand is
      * a hard startup failure rather than a no-op.
      */
-    fun buildCommand(config: RcloneConfig = configManager.loadConfig()): List<String> {
+    fun buildCommand(settings: ServerSettings = configManager.loadConfig()): List<String> {
+        val config = settings.rclone
         val executable = rcloneBinary?.absolutePath ?: BINARY_NAME
         val protocol = config.protocol
         val extraFlags = config.extraFlags
@@ -83,23 +84,25 @@ class RcloneProcessController(
         }
     }
 
-    fun tunnelConfig(config: RcloneConfig = configManager.loadConfig()): TunaConfig? {
+    fun tunnelConfig(settings: ServerSettings = configManager.loadConfig()): TunaConfig? {
+        val config = settings.rclone
         val tunnelProtocol = config.protocol.tunnelProtocol ?: return null
         return TunaConfig(
-            localPort = config.port,
+            localPort = config.listeningPort,
             protocol = tunnelProtocol,
             subdomain = config.tunnelSubdomain,
         )
     }
 
-    suspend fun startServer(config: RcloneConfig? = null): Result<ProcessStatus> =
+    suspend fun startServer(settings: ServerSettings? = null): Result<ProcessStatus> =
         withContext(ioDispatcher) {
-            val resolved = config ?: configManager.loadConfig()
+            val resolved = settings ?: configManager.loadConfig()
 
             if (!configManager.validateConfig(resolved)) {
                 return@withContext Result.failure(
                     IllegalArgumentException(
-                        "Invalid rclone config: port ${resolved.port}, root ${resolved.rootPath}"
+                        "Invalid rclone config: port ${resolved.rclone.listeningPort}, " +
+                            "root ${resolved.rclone.rootPath}"
                     )
                 )
             }
@@ -109,7 +112,9 @@ class RcloneProcessController(
             processManager.startProcess(
                 tag = ProcessTag.RCLONE,
                 command = buildCommand(resolved),
-                workingDir = File(resolved.rootPath).takeIf { it.isDirectory } ?: configManager.serverDir,
+                workingDir = File(resolved.rclone.rootPath)
+                    .takeIf { it.isDirectory }
+                    ?: configManager.serverDir,
             )
         }
 
@@ -122,19 +127,6 @@ class RcloneProcessController(
     fun observeLogs(): Flow<String> = logRepository.logStream
         .filter { it.processTag == ProcessTag.RCLONE }
         .map { "[${it.source}] ${it.formattedTimestamp}: ${it.message}" }
-
-    /** One-line hint for the dashboard subtitle, e.g. `sftp -P 2022 user@<device-ip>`. */
-    fun buildConnectionHint(config: RcloneConfig = configManager.loadConfig()): String =
-        when (config.protocol) {
-            ServerProtocol.SFTP -> "sftp -P ${config.port} ${config.userName ?: "Anonymous"}@<device-ip>"
-            ServerProtocol.WEBDAV, ServerProtocol.HTTP -> "http://<device-ip>:${config.port}"
-            ServerProtocol.NFS -> "mount -t nfs -o " +
-                "${ClientConnectionHelper.nfsMountOptions(config.port)} " +
-                "<device-ip>:/ ${ClientConnectionHelper.NFS_MOUNT_POINT}"
-
-            ServerProtocol.RSYNC -> "rsync://<device-ip>:${ServerProtocol.RSYNC.daemonPort}/" +
-                "${config.rsync.safeModuleName}/"
-        }
 
     private fun hasFlag(flag: String, flags: List<String>): Boolean =
         flags.any { it == flag || it.startsWith("$flag=") }

@@ -1,5 +1,6 @@
 package com.example.mux.process
 
+import com.example.mux.process.rclone.ClientAddress
 import com.example.mux.process.rclone.ClientConnectionHelper
 import com.example.mux.process.rclone.CommandLabel
 import com.example.mux.process.rclone.ConnectionRoute
@@ -35,11 +36,26 @@ class ClientConnectionHelperTest {
         protocol = ServerProtocol.NFS,
     )
 
+    private val rsyncSettings = RsyncSettings()
+
     private val tunaEndpoint = TunaPublicUrl(
         url = "https://quiet-otter.tuna.am",
         scheme = "https",
         host = "quiet-otter.tuna.am",
     )
+
+    /**
+     * The address the helper itself resolves for [host], so the CLI tests exercise the real
+     * host/port/URL hand-off rather than a hand-written string.
+     */
+    private fun localAddress(protocol: ServerProtocol, host: String = "192.168.1.42"): ClientAddress {
+        val scheme = requireNotNull(protocol.clientUrlScheme) { "${protocol.label} has no scheme" }
+        return ClientAddress(
+            host = host,
+            port = protocol.defaultPort,
+            url = "$scheme://$host:${protocol.defaultPort}",
+        )
+    }
 
     @Test
     fun `local WebDAV url points at the device on the server port`() {
@@ -67,6 +83,7 @@ class ClientConnectionHelperTest {
     fun `local route is null when the device has no LAN address`() {
         assertNull(ClientConnectionHelper.forLocal(webdavConfig, null))
         assertNull(ClientConnectionHelper.forLocal(webdavConfig, "  "))
+        assertNull(ClientConnectionHelper.forLocal(rsyncSettings, null))
     }
 
     @Test
@@ -114,7 +131,12 @@ class ClientConnectionHelperTest {
     fun `SFTP over a TCP tunnel rebuilds the scheme around the public authority`() {
         val details = ClientConnectionHelper.forTuna(
             RcloneConfig(rootPath = "/tmp"),
-            TunaPublicUrl(url = "tcp://quiet-otter.tuna.am:23456", scheme = "tcp", host = "quiet-otter.tuna.am", port = 23456),
+            TunaPublicUrl(
+                url = "tcp://quiet-otter.tuna.am:23456",
+                scheme = "tcp",
+                host = "quiet-otter.tuna.am",
+                port = 23456,
+            ),
         )!!
 
         assertEquals("sftp://quiet-otter.tuna.am:23456", details.url)
@@ -124,7 +146,7 @@ class ClientConnectionHelperTest {
     fun `rclone command targets the webdav backend with transfers and modify-window`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         assertEquals(
@@ -135,10 +157,10 @@ class ClientConnectionHelperTest {
     }
 
     @Test
-    fun `rclone command keeps the scheme inside the url option`() {
+    fun `rclone command takes the address from the structured route`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            ClientAddress(host = "192.168.1.42", port = 8080, url = "http://192.168.1.42:8080"),
         )
 
         assertTrue(
@@ -151,7 +173,12 @@ class ClientConnectionHelperTest {
     fun `rclone command keeps the https scheme for a Tuna route`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "https://quiet-otter.tuna.am",
+            ClientAddress(
+                host = "quiet-otter.tuna.am",
+                port = 443,
+                url = "https://quiet-otter.tuna.am",
+                authority = "quiet-otter.tuna.am",
+            ),
         )
 
         assertTrue(command.contains("url='https://quiet-otter.tuna.am'"))
@@ -161,7 +188,7 @@ class ClientConnectionHelperTest {
     fun `rclone command double-quotes the destination so zsh does not split it`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         // The connection string is full of ':' and ','; unquoted it is shell syntax, not a token.
@@ -179,7 +206,7 @@ class ClientConnectionHelperTest {
     fun `rclone command ends with progress reporting`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         assertTrue(command.endsWith("-P"))
@@ -189,7 +216,7 @@ class ClientConnectionHelperTest {
     fun `rclone command passes the obscured password rather than the plain one`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         val obscured = obscuredOf(command)
@@ -199,7 +226,10 @@ class ClientConnectionHelperTest {
             "plain-secret",
             ServerCredentialsGenerator.reveal(obscured),
         )
-        assertFalse("the plain password must never be handed to a backend option", command.contains("plain-secret"))
+        assertFalse(
+            "the plain password must never be handed to a backend option",
+            command.contains("plain-secret"),
+        )
     }
 
     @Test
@@ -207,7 +237,7 @@ class ClientConnectionHelperTest {
         val obscured = ServerCredentialsGenerator.obscure("plain-secret")
         val command = ClientConnectionHelper.buildRcloneCommand(
             RcloneConfig(rootPath = "/tmp", userName = "mux", password = obscured),
-            "sftp://192.168.1.42:2022",
+            localAddress(ServerProtocol.SFTP),
         )
 
         assertTrue(command.contains("pass='$obscured'"))
@@ -217,7 +247,7 @@ class ClientConnectionHelperTest {
     fun `rclone command omits auth options in passwordless mode`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig.copy(userName = null, password = null),
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         assertFalse(command.contains("user="))
@@ -229,7 +259,7 @@ class ClientConnectionHelperTest {
     fun `rclone command builds an sftp connection string for the SFTP protocol`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             RcloneConfig(rootPath = "/tmp", userName = "mux"),
-            "sftp://192.168.1.42:2022",
+            localAddress(ServerProtocol.SFTP),
         )
 
         assertTrue(command.startsWith("rclone copy ./PhoneBackup \":sftp,"))
@@ -244,7 +274,7 @@ class ClientConnectionHelperTest {
     fun `credentials with a comma stay inside the quoted value`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig.copy(userName = "mux,admin"),
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         // rclone's parser treats ',' as a separator unless the value is quoted, and documents no
@@ -257,7 +287,7 @@ class ClientConnectionHelperTest {
     fun `credentials with a quote are doubled, not backslash-escaped`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig.copy(userName = "mux'admin"),
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         assertTrue(command.contains("user='mux''admin'"))
@@ -296,7 +326,7 @@ class ClientConnectionHelperTest {
     fun `HTTP rclone command pulls from the device instead of pushing to it`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             httpConfig,
-            "http://192.168.31.157:8080",
+            localAddress(ServerProtocol.HTTP, host = "192.168.31.157"),
         )
 
         // The http backend is read-only, so the remote must be the SOURCE argument.
@@ -315,7 +345,7 @@ class ClientConnectionHelperTest {
     fun `HTTP rclone command omits modify-window because it never writes`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             httpConfig,
-            "http://192.168.31.157:8080",
+            localAddress(ServerProtocol.HTTP, host = "192.168.31.157"),
         )
 
         assertFalse("--modify-window" in command)
@@ -325,7 +355,7 @@ class ClientConnectionHelperTest {
     fun `HTTP rclone command passes the obscured password`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             httpConfig,
-            "http://192.168.31.157:8080",
+            localAddress(ServerProtocol.HTTP, host = "192.168.31.157"),
         )
 
         assertEquals("plain-secret", ServerCredentialsGenerator.reveal(obscuredOf(command)))
@@ -336,7 +366,7 @@ class ClientConnectionHelperTest {
     fun `HTTP rclone command omits auth options in passwordless mode`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             httpConfig.copy(userName = null, password = null),
-            "http://192.168.31.157:8080",
+            localAddress(ServerProtocol.HTTP, host = "192.168.31.157"),
         )
 
         assertFalse(command.contains("user="))
@@ -348,7 +378,12 @@ class ClientConnectionHelperTest {
     fun `HTTP rclone command carries the https scheme for a Tuna route`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             httpConfig,
-            "https://quiet-otter.tuna.am",
+            ClientAddress(
+                host = "quiet-otter.tuna.am",
+                port = 443,
+                url = "https://quiet-otter.tuna.am",
+                authority = "quiet-otter.tuna.am",
+            ),
         )
 
         assertTrue(command.contains("url='https://quiet-otter.tuna.am'"))
@@ -358,7 +393,7 @@ class ClientConnectionHelperTest {
     fun `writable protocols still push local files to the device`() {
         val command = ClientConnectionHelper.buildRcloneCommand(
             webdavConfig,
-            "http://192.168.1.42:8080",
+            localAddress(ServerProtocol.WEBDAV),
         )
 
         assertTrue(
@@ -389,7 +424,11 @@ class ClientConnectionHelperTest {
                 "192.168.1.42:/ ~/nfs_share",
             details.command,
         )
-        assertEquals("the card must label this a mount, not an rclone command", CommandLabel.MOUNT, details.commandLabel)
+        assertEquals(
+            "the card must label this a mount, not an rclone command",
+            CommandLabel.MOUNT,
+            details.commandLabel,
+        )
     }
 
     @Test
@@ -462,16 +501,11 @@ class ClientConnectionHelperTest {
         assertTrue(details.command.startsWith("rclone copy"))
     }
 
-    // --- rsync --------------------------------------------------------------------------
-
-    private val rsyncConfig = RcloneConfig(
-        rootPath = "/storage/emulated/0",
-        protocol = ServerProtocol.RSYNC,
-    )
+    // --- rsync daemon ---------------------------------------------------------------------
 
     @Test
     fun `local rsync url points at the daemon port and module`() {
-        val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
+        val details = ClientConnectionHelper.forLocal(rsyncSettings, "192.168.1.42")!!
 
         assertEquals("rsync://192.168.1.42:8873/mux", details.url)
         assertEquals("rsync · Local Wi-Fi · port 8873", details.summary)
@@ -481,14 +515,17 @@ class ClientConnectionHelperTest {
     @Test
     fun `rsync url uses the daemon port even when a stale rclone port is configured`() {
         // 8080 would be left over from a previous WebDAV selection; the daemon ignores it.
-        val details = ClientConnectionHelper.forLocal(rsyncConfig.copy(port = 8080), "192.168.1.42")!!
+        val details = ClientConnectionHelper.forLocal(
+            rsyncSettings.copy(port = 9001),
+            "192.168.1.42",
+        )!!
 
         assertEquals("rsync://192.168.1.42:8873/mux", details.url)
     }
 
     @Test
     fun `rsync command pushes to the module and resumes partial transfers`() {
-        val details = ClientConnectionHelper.forLocal(rsyncConfig, "192.168.1.42")!!
+        val details = ClientConnectionHelper.forLocal(rsyncSettings, "192.168.1.42")!!
 
         assertEquals(
             "rsync -avh --partial --info=progress2 --modify-window=1 ./PhoneBackup " +
@@ -500,7 +537,7 @@ class ClientConnectionHelperTest {
     @Test
     fun `rsync command prefixes the user when credentials are configured`() {
         val details = ClientConnectionHelper.forLocal(
-            rsyncConfig.copy(userName = "mux", password = "plain-secret"),
+            rsyncSettings.copy(userName = "mux", password = "plain-secret"),
             "192.168.1.42",
         )!!
 
@@ -512,7 +549,7 @@ class ClientConnectionHelperTest {
     @Test
     fun `rsync module name is reflected in both the url and the command`() {
         val details = ClientConnectionHelper.forLocal(
-            rsyncConfig.copy(rsync = RsyncSettings(moduleName = "photos")),
+            rsyncSettings.copy(moduleName = "photos"),
             "10.0.0.5",
         )!!
 
@@ -522,7 +559,7 @@ class ClientConnectionHelperTest {
     @Test
     fun `rsync over a TCP tunnel rebuilds the scheme around the public authority`() {
         val details = ClientConnectionHelper.forTuna(
-            rsyncConfig,
+            rsyncSettings,
             TunaPublicUrl(
                 url = "tcp://quiet-otter.tuna.am:23456",
                 scheme = "tcp",
@@ -531,7 +568,55 @@ class ClientConnectionHelperTest {
             ),
         )!!
 
+        // The announced port is honoured, because the CLI command is rebuilt from the address.
         assertEquals("rsync://quiet-otter.tuna.am:23456/mux", details.url)
+        assertTrue(details.command.endsWith("rsync://quiet-otter.tuna.am:23456/mux/"))
+    }
+
+    // --- dashboard hint -------------------------------------------------------------------
+
+    @Test
+    fun `connection hint renders a mount command for NFS`() {
+        assertEquals(
+            "mount -t nfs -o " +
+                "port=2049,mountport=2049,nfsvers=3,tcp,resvport,nolock " +
+                "<device-ip>:/ ~/nfs_share",
+            ClientConnectionHelper.buildConnectionHint(nfsConfig),
+        )
+    }
+
+    @Test
+    fun `connection hint renders a browser url for HTTP`() {
+        assertEquals(
+            "http://<device-ip>:8080",
+            ClientConnectionHelper.buildConnectionHint(httpConfig),
+        )
+    }
+
+    @Test
+    fun `connection hint reflects the active protocol`() {
+        assertEquals(
+            "sftp -P 2022 muxuser@<device-ip>",
+            ClientConnectionHelper.buildConnectionHint(
+                RcloneConfig(rootPath = "/tmp", userName = "muxuser")
+            ),
+        )
+        assertEquals(
+            "http://<device-ip>:8080",
+            ClientConnectionHelper.buildConnectionHint(webdavConfig),
+        )
+    }
+
+    @Test
+    fun `rsync connection hint points at the daemon module`() {
+        assertEquals(
+            "rsync://<device-ip>:8873/mux/",
+            ClientConnectionHelper.buildConnectionHint(RsyncSettings()),
+        )
+        assertEquals(
+            "rsync://<device-ip>:8873/photos/",
+            ClientConnectionHelper.buildConnectionHint(RsyncSettings(moduleName = "photos")),
+        )
     }
 
     /** The obscured password the command embedded, for assertions that must ignore its randomness. */
