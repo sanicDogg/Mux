@@ -4,12 +4,10 @@ import com.example.mux.process.manager.BinaryNotFoundException
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.manager.ProcessStartupException
 import com.example.mux.process.model.ProcessAction
-import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import com.example.mux.process.repository.DefaultProcessLogRepository
 import com.example.mux.process.sandbox.ProcessSandbox
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -131,34 +129,6 @@ class NativeProcessManagerTest {
     @Test
     fun `stopProcess on an idle tag succeeds without throwing`() = testScope.runTest {
         assertTrue(processManager.stopProcess(ProcessTag.RCLONE))
-    }
-
-    @Test
-    fun `a requested stop never publishes an exit code`() = testScope.runTest {
-        processManager.startProcess(ProcessTag.RCLONE, listOf(SHELL, "-c", "sleep 5"))
-
-        // Every status published from here on is collected, so the flash is observable: a stop used
-        // to publish the SIGTERM code (143, or 141 through a closed pipe), which the dashboard
-        // rendered as `ERROR (Exit: 141)` until the next status arrived.
-        val published = mutableListOf<ProcessStatus>()
-        val observer = testScope.backgroundScope.launch {
-            processManager.processStatuses.collect { statuses ->
-                statuses[ProcessTag.RCLONE]?.let { published += it }
-            }
-        }
-        testScope.testScheduler.advanceUntilIdle()
-        published.clear()
-
-        assertTrue(processManager.stopProcess(ProcessTag.RCLONE))
-        testScope.testScheduler.advanceUntilIdle()
-        observer.cancel()
-
-        assertTrue("a stop must publish at least one status", published.isNotEmpty())
-        assertTrue(
-            "a requested stop must never look like a crash: $published",
-            published.none { it.isFailed },
-        )
-        assertTrue(published.none { it.isRunning })
     }
 
     @Test

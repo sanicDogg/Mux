@@ -343,29 +343,27 @@ object ClientConnectionHelper {
     }
 
     private fun buildRemoteSpec(config: RcloneConfig, address: ClientAddress): String {
-        val shape = config.protocol.remoteSpec
-
         val options = buildList {
-            val urlOption = shape.addressOption
-            if (urlOption != null) {
-                add("$urlOption='${escapeOption(address.url)}'")
+            when (config.protocol) {
+                ServerProtocol.WEBDAV, ServerProtocol.HTTP -> {
+                    add("url='${escapeOption(address.url)}'")
+                    if (config.protocol == ServerProtocol.WEBDAV) add("vendor=other")
+                }
 
-                // "other" makes rclone send plain, standard WebDAV verbs instead of
-                // Nextcloud/ownCloud-specific ones. The http backend has no `vendor` concept.
-                if (shape == RemoteSpecShape.URL_WITH_VENDOR) add("vendor=other")
-            } else {
-                // These backends have no `url` option; they take the parts separately.
-                add("host='${escapeOption(address.host)}'")
-                add("port=${address.port}")
+                ServerProtocol.SFTP -> {
+                    add("host='${escapeOption(address.host)}'")
+                    add("port=${address.port}")
+                }
+
+                ServerProtocol.NFS, ServerProtocol.RSYNC ->
+                    error("Unsupported rclone copy protocol: ${config.protocol}")
             }
 
             config.userName?.takeIf { it.isNotBlank() }?.let { add("user='${escapeOption(it)}'") }
-
-            // Every backend password option requires the obscured form, never the plain text.
             obscuredForBackend(config)?.let { add("pass='${escapeOption(it)}'") }
         }
 
-        return "${shape.backend},${options.joinToString(",")}"
+        return "${config.protocol.backend},${options.joinToString(",")}"
     }
 
     // --- credentials ----------------------------------------------------------------------

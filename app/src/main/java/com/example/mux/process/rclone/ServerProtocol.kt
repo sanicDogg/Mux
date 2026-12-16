@@ -30,39 +30,6 @@ enum class ServedBy {
 }
 
 /**
- * How a client's connection string must be assembled by `ClientConnectionHelper`.
- *
- * This is metadata about the *client-side* rclone backend, not about the server. It exists so the
- * helper can emit a correct connection string from structured values instead of re-deriving host
- * and port by chopping up an already-formatted URL.
- *
- * @property backend rclone's client-side backend name, which is also the
- *   `rclone serve <backend>` token.
- * @property addressOption the backend option that carries the whole `scheme://host:port` URL, or
- *   `null` when the backend takes `host` + `port` as separate options (`sftp`, `nfs`, `rsync`).
- *   WebDAV can also be driven by `--webdav-url`, but the explicit `url` form is used here.
- */
-enum class RemoteSpecShape(
-    val backend: String,
-    val addressOption: String?,
-) {
-    /** `:webdav,url='…',vendor=other:`. */
-    URL_WITH_VENDOR("webdav", "url"),
-
-    /** `:http,url='…':` — a read-only browser server with no `vendor` concept. */
-    URL("http", "url"),
-
-    /** `:sftp,host='…',port=…:` */
-    HOST_PORT("sftp", null),
-
-    /** `:nfs,host='…',port=…:` */
-    HOST_PORT_NFS("nfs", null),
-
-    /** `:rsync,host='…',port=…:` — the only shape that emits an `rsync://` destination. */
-    HOST_PORT_RSYNC("rsync", null),
-}
-
-/**
  * A file-transfer protocol Mux can expose the device's storage over.
  *
  * Most values map 1:1 onto `rclone serve <backend>` ([backend] is the literal argv token), which
@@ -86,8 +53,6 @@ enum class RemoteSpecShape(
  *   only protocol that needs a different daemon.
  * @param clientUrlScheme the scheme to paste into a browser/Finder, or `null` for NFS, whose
  *   export path is `host:/` with the port carried in the mount options.
- * @param remoteSpec how `ClientConnectionHelper` assembles this protocol's rclone connection
- *   string.
  */
 enum class ServerProtocol(
     val backend: String,
@@ -98,7 +63,6 @@ enum class ServerProtocol(
     val supportsAuthentication: Boolean = true,
     val servedBy: ServedBy = ServedBy.RCLONE,
     val clientUrlScheme: String? = null,
-    val remoteSpec: RemoteSpecShape = RemoteSpecShape.HOST_PORT,
 ) {
     /** `rclone serve sftp` — Finder, WinSCP, `sshfs`, `rclone mount`. */
     SFTP(
@@ -107,7 +71,6 @@ enum class ServerProtocol(
         tunnelProtocol = TunnelProtocol.TCP,
         label = "SFTP",
         clientUrlScheme = "sftp",
-        remoteSpec = RemoteSpecShape.HOST_PORT,
     ),
 
     /** `rclone serve webdav` — Finder `⌘K`, Windows Explorer, browsers, `rclone copy`. */
@@ -117,7 +80,6 @@ enum class ServerProtocol(
         tunnelProtocol = TunnelProtocol.HTTP,
         label = "WebDAV",
         clientUrlScheme = "http",
-        remoteSpec = RemoteSpecShape.URL_WITH_VENDOR,
     ),
 
     /**
@@ -131,7 +93,6 @@ enum class ServerProtocol(
         label = "HTTP",
         direction = TransferDirection.READ_ONLY,
         clientUrlScheme = "http",
-        remoteSpec = RemoteSpecShape.URL,
     ),
 
     /**
@@ -152,7 +113,6 @@ enum class ServerProtocol(
         tunnelProtocol = null,
         label = "NFS",
         supportsAuthentication = false,
-        remoteSpec = RemoteSpecShape.HOST_PORT_NFS,
     ),
 
     /**
@@ -177,7 +137,6 @@ enum class ServerProtocol(
         label = "rsync",
         servedBy = ServedBy.RSYNC,
         clientUrlScheme = "rsync",
-        remoteSpec = RemoteSpecShape.HOST_PORT_RSYNC,
     ),
     ;
 
