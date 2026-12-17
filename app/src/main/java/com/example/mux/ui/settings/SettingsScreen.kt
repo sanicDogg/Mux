@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +84,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mux.R
 import com.example.mux.data.forwarder.ConnectionProbe
+import com.example.mux.fcm.tokenSyncEndpoint
 import com.example.mux.service.DeviceCapturePermission
 import com.example.mux.ui.components.NotificationAccessBanner
 import com.example.mux.ui.theme.MuxTheme
@@ -158,6 +161,7 @@ fun SettingsScreen(
         onRemovePackageRule = { viewModel.removePackageRule(it) },
         onToggleSmsForwarding = { viewModel.toggleSmsForwarding(it) },
         onToggleCallLogForwarding = { viewModel.toggleCallLogForwarding(it) },
+        onSendFcmToken = { viewModel.sendFcmTokenNow() },
         modifier = modifier,
         onDraftsChanged = viewModel::onDraftsChanged,
         bottomInset = bottomInset
@@ -206,6 +210,7 @@ fun SettingsContent(
     onToggleCallLogForwarding: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onDraftsChanged: (serverUrl: String, apiKey: String, deviceStateUrl: String) -> Unit = { _, _, _ -> },
+    onSendFcmToken: () -> Unit = {},
     showPackageFiltering: Boolean = false,
     bottomInset: Dp = 0.dp,
 ) {
@@ -258,6 +263,12 @@ fun SettingsContent(
             EndpointTestResult(
                 testState = state.notificationEndpointTest,
                 currentUrl = serverUrlInput
+            )
+            FcmTokenEndpointHint(
+                tokenEndpoint = tokenSyncEndpoint(serverUrlInput),
+                apiKey = apiKeyInput,
+                isSending = state.isFcmTokenSending,
+                onSendNow = onSendFcmToken
             )
             EndpointTextField(
                 value = apiKeyInput,
@@ -505,6 +516,77 @@ private fun EndpointProbeButton(probe: EndpointProbeSlot, enabled: Boolean) {
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(ActionIconSize)
+            )
+        }
+    }
+}
+
+/**
+ * Read-only caption showing the token endpoint derived from the current endpoint draft,
+ * plus a compact "send now" action that bypasses the sync fingerprint.
+ *
+ * Uses the same [tokenSyncEndpoint] the worker uses, so what the user reads here is
+ * literally the URL the sync will POST to — no second, drifting copy of the rule.
+ */
+@Composable
+private fun FcmTokenEndpointHint(
+    tokenEndpoint: String,
+    apiKey: String,
+    isSending: Boolean,
+    onSendNow: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    val isResolved = tokenEndpoint.isNotBlank()
+    val hasApiKey = apiKey.isNotBlank()
+
+    val message = when {
+        !isResolved -> stringResource(R.string.settings_fcm_token_endpoint_unresolved)
+
+        hasApiKey -> stringResource(R.string.settings_fcm_token_endpoint_format, tokenEndpoint)
+
+        else -> stringResource(
+            R.string.settings_fcm_token_endpoint_no_key_format,
+            tokenEndpoint
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = spacing.microGap, top = spacing.microGap),
+        verticalArrangement = Arrangement.spacedBy(spacing.microGap)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onSendNow,
+                enabled = isResolved && !isSending,
+                contentPadding = PaddingValues(horizontal = spacing.itemGap, vertical = 0.dp)
+            ) {
+                if (isSending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(ActionIconSize),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_fcm_token_send_now),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+        if (isResolved && !hasApiKey) {
+            // The API key is part of the sync fingerprint, so a missing one is actionable.
+            Text(
+                text = stringResource(R.string.settings_fcm_token_endpoint_missing_key),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
             )
         }
     }

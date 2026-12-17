@@ -7,7 +7,10 @@ import com.example.mux.MuxApplication
 import com.example.mux.data.forwarder.ConnectionProbe
 import com.example.mux.data.forwarder.DataForwarder
 import com.example.mux.data.repository.SettingsRepository
+import com.example.mux.fcm.SyncOutcome
+import com.example.mux.fcm.syncFcmToken
 import com.example.mux.service.DeviceCapturePermission
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +51,7 @@ data class SettingsUiState(
     val isCallLogForwardingEnabled: Boolean = false,
     val notificationEndpointTest: EndpointTestState = EndpointTestState.Idle,
     val deviceStateEndpointTest: EndpointTestState = EndpointTestState.Idle,
+    val isFcmTokenSending: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val statusMessage: String? = null
 )
@@ -82,9 +86,15 @@ private data class EndpointDrafts(
     val deviceStateUrl: String
 )
 
+private data class TransientFlags(
+    val statusMessage: String?,
+    val isSendingFcmToken: Boolean
+)
+
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    private val dataForwarder: DataForwarder
+    private val dataForwarder: DataForwarder,
+    private val app: () -> MuxApplication = { MuxApplication.instance },
 ) : ViewModel() {
 
     private val _packageRules = MutableStateFlow<List<String>>(
@@ -97,6 +107,7 @@ class SettingsViewModel(
     private val _deviceStateEndpointTest = MutableStateFlow<EndpointTestState>(EndpointTestState.Idle)
     private val _drafts = MutableStateFlow<EndpointDrafts?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
+    private val _isSendingFcmToken = MutableStateFlow(false)
 
     /** Incremented per probe so a superseded probe cannot publish a stale verdict. */
     private var notificationProbeId = 0
@@ -156,13 +167,20 @@ class SettingsViewModel(
         )
     }
 
+    private val transientFlow = combine(
+        _statusMessage,
+        _isSendingFcmToken
+    ) { msg, isSendingToken ->
+        TransientFlags(statusMessage = msg, isSendingFcmToken = isSendingToken)
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         repoSettingsFlow,
         localSettingsFlow,
         endpointTestFlow,
         _drafts,
-        _statusMessage
-    ) { repo, local, endpointTests, drafts, msg ->
+        transientFlow
+    ) { repo, local, endpointTests, drafts, transient ->
         SettingsUiState(
             serverUrl = repo.serverUrl,
             apiKey = repo.apiKey,
@@ -178,12 +196,13 @@ class SettingsViewModel(
             isCallLogForwardingEnabled = local.isCallLogForwardingEnabled,
             notificationEndpointTest = endpointTests.notificationEndpoint,
             deviceStateEndpointTest = endpointTests.deviceStateEndpoint,
+            isFcmTokenSending = transient.isSendingFcmToken,
             hasUnsavedChanges = drafts != null && (
                 drafts.serverUrl != repo.serverUrl ||
                     drafts.apiKey != repo.apiKey ||
                     drafts.deviceStateUrl != repo.deviceStateUrl
                 ),
-            statusMessage = msg
+            statusMessage = transient.statusMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -390,6 +409,34 @@ class SettingsViewModel(
         }
     }
 
+    /**
+     * Sends the current registration token immediately, bypassing the fingerprint
+     * dedupe, so the user can verify a freshly saved endpoint or credential.
+     */
+    fun sendFcmTokenNow() {
+        if (_isSendingFcmToken.value) return
+        _isSendingFcmToken.value = true
+
+        viewModelScope.launch {
+            val message = try {
+                when (val outcome = app().syncFcmToken(force = true)) {
+                    SyncOutcome.Synced -> "FCM token sent."
+                    SyncOutcome.AlreadySynced -> "FCM token already up to date."
+                    SyncOutcome.NoToken -> "No FCM token yet; it will be sent once issued."
+                    is SyncOutcome.Failed ->
+                        "Token send failed: ${outcome.error.message ?: "unknown error"}"
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                "Token send failed: ${error.message ?: "unknown error"}"
+            } finally {
+                _isSendingFcmToken.value = false
+            }
+            _statusMessage.value = message
+        }
+    }
+
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
@@ -399,7 +446,8 @@ class SettingsViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SettingsViewModel(
                 settingsRepository = app.settingsRepository,
-                dataForwarder = app.dataForwarder
+                dataForwarder = app.dataForwarder,
+                app = { app }
             ) as T
         }
     }

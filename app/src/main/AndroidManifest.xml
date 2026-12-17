@@ -57,6 +57,14 @@
         </activity>
 
         <service
+            android:name=".fcm.RemoteCommandService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".service.ProcessServerService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
@@ -70,6 +78,12 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Fallback channel/icon for any notification payload you might send later;
+             data-only messages are handled entirely by RemoteCommandService. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="mux_process_server" />
 
     </application>
 

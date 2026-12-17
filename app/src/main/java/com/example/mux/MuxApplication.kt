@@ -6,6 +6,8 @@ import com.example.mux.data.forwarder.KtorDataForwarder
 import com.example.mux.data.repository.NotificationLogRepository
 import com.example.mux.data.repository.SettingsRepository
 import com.example.mux.data.repository.SettingsRepositoryImpl
+import com.example.mux.fcm.FcmTokenStore
+import com.example.mux.fcm.FcmTokenSyncWorker
 import com.example.mux.process.manager.BinaryManager
 import com.example.mux.process.manager.NativeProcessManager
 import com.example.mux.process.rclone.RcloneConfigManager
@@ -20,6 +22,7 @@ import com.example.mux.service.DeviceStateTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -92,6 +95,8 @@ class MuxApplication : Application() {
 
     val deviceStateTracker: DeviceStateTracker by lazy { deviceStateEngine }
 
+    val fcmTokenStore: FcmTokenStore by lazy { FcmTokenStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -102,6 +107,17 @@ class MuxApplication : Application() {
                 .collect { enabled ->
                     if (enabled) deviceStateEngine.start() else deviceStateEngine.stop()
                 }
+        }
+
+        // The FCM token is only useful to the server that owns the current endpoint and
+        // API key, so any change to them re-publishes it.
+        applicationScope.launch {
+            combine(
+                settingsRepository.serverUrl,
+                settingsRepository.apiKey,
+            ) { url, key -> url to key }
+                .distinctUntilChanged()
+                .collect { FcmTokenSyncWorker.enqueue(this@MuxApplication) }
         }
     }
 
