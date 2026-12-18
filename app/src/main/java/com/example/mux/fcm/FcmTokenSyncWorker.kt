@@ -41,7 +41,11 @@ class FcmTokenSyncWorker(
             SyncOutcome.Synced, SyncOutcome.AlreadySynced, SyncOutcome.NoToken -> Result.success()
 
             is SyncOutcome.Failed -> {
-                Log.w(TAG, "Attempt ${runAttemptCount + 1} failed: ${outcome.error.message}")
+                Log.w(
+                    TAG,
+                    "Attempt ${runAttemptCount + 1}/$MAX_ATTEMPTS failed: " +
+                        "${outcome.error::class.simpleName}",
+                )
                 when {
                     outcome.error.isPermanentSyncFailure() -> Result.failure()
                     runAttemptCount + 1 >= MAX_ATTEMPTS -> Result.failure()
@@ -56,7 +60,7 @@ class FcmTokenSyncWorker(
         const val UNIQUE_WORK_NAME = "fcm_sync_token"
 
         private const val KEY_FORCE_SYNC = "force_sync"
-        private const val TAG = "RemoteCommand"
+        private const val TAG = "FCM/Sync"
         private const val MAX_ATTEMPTS = 5
 
         /**

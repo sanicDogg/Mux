@@ -10,25 +10,41 @@ import com.example.mux.process.model.ProcessTag
  */
 sealed interface RemoteCommand {
 
-    data object Ping : RemoteCommand
+    /**
+     * Re-encodes this command into the payload shape [Companion.from] accepts.
+     *
+     * The FCM callback hands commands to WorkManager as string input data, so a command
+     * has to survive a round-trip through [toData] and [Companion.from] unchanged. Keeping
+     * both directions in one place means the worker cannot invent an encoding that the
+     * receiver would then reject.
+     */
+    fun toData(): Map<String, String>
 
-    data object CaptureDeviceState : RemoteCommand
+    data object Ping : RemoteCommand {
+        override fun toData(): Map<String, String> = mapOf(KEY_COMMAND to CMD_PING)
+    }
 
-    data object StopAllServers : RemoteCommand
+    data object CaptureDeviceState : RemoteCommand {
+        override fun toData(): Map<String, String> = mapOf(KEY_COMMAND to CMD_CAPTURE_DEVICE_STATE)
+    }
 
-    data class StartServer(val tag: ProcessTag) : RemoteCommand
+    data object StopAllServers : RemoteCommand {
+        override fun toData(): Map<String, String> = mapOf(KEY_COMMAND to CMD_STOP_ALL)
+    }
 
-    data class StopServer(val tag: ProcessTag) : RemoteCommand
+    data class StartServer(val tag: ProcessTag) : RemoteCommand {
+        override fun toData(): Map<String, String> =
+            mapOf(KEY_COMMAND to CMD_START_SERVER, KEY_PARAM to tag.name)
+    }
+
+    data class StopServer(val tag: ProcessTag) : RemoteCommand {
+        override fun toData(): Map<String, String> =
+            mapOf(KEY_COMMAND to CMD_STOP_SERVER, KEY_PARAM to tag.name)
+    }
 
     companion object {
         const val KEY_COMMAND = "command"
         const val KEY_PARAM = "param"
-
-        private const val CMD_PING = "ping"
-        private const val CMD_CAPTURE_DEVICE_STATE = "capture_device_state"
-        private const val CMD_STOP_ALL = "stop_all"
-        private const val CMD_START_SERVER = "start_server"
-        private const val CMD_STOP_SERVER = "stop_server"
 
         /** Returns null when the payload is not a command this build understands. */
         fun from(data: Map<String, String>): RemoteCommand? =
@@ -47,3 +63,25 @@ sealed interface RemoteCommand {
             }
     }
 }
+
+/**
+ * `true` for the commands that start or stop a server process.
+ *
+ * These are the only ones deferred to a worker: [RemoteCommand.Ping] is a log line and
+ * [RemoteCommand.CaptureDeviceState] has its own worker, so neither belongs in the same
+ * unique-work slot.
+ */
+internal val RemoteCommand.isServerCommand: Boolean
+    get() = when (this) {
+        RemoteCommand.Ping, RemoteCommand.CaptureDeviceState -> false
+        RemoteCommand.StopAllServers,
+        is RemoteCommand.StartServer,
+        is RemoteCommand.StopServer,
+        -> true
+    }
+
+private const val CMD_PING = "ping"
+private const val CMD_CAPTURE_DEVICE_STATE = "capture_device_state"
+private const val CMD_STOP_ALL = "stop_all"
+private const val CMD_START_SERVER = "start_server"
+private const val CMD_STOP_SERVER = "stop_server"

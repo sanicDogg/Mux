@@ -6,7 +6,7 @@ import com.example.mux.MuxApplication
 import com.example.mux.data.forwarder.ForwardingException
 import kotlinx.serialization.json.Json
 
-private const val TAG = "RemoteCommand"
+private const val TAG = "FCM/Sync"
 
 private val JSON = Json { encodeDefaults = true }
 
@@ -66,7 +66,7 @@ internal suspend fun MuxApplication.syncFcmToken(force: Boolean = false): SyncOu
                 SyncOutcome.Synced
             },
             onFailure = { error ->
-                Log.w(TAG, "Token sync failed: ${error.message}")
+                Log.w(TAG, "Token sync failed: ${error::class.simpleName}")
                 SyncOutcome.Failed(error)
             },
         )

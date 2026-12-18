@@ -23,8 +23,12 @@ class DeviceStateCaptureWorker(
                 Result.success()
             },
             onFailure = { error ->
-                Log.w(TAG, "Remote capture failed (attempt ${runAttemptCount + 1})", error)
-                if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+                Log.w(
+                    TAG,
+                    "Remote capture failed (attempt ${runAttemptCount + 1}/$MAX_ATTEMPTS): " +
+                        "${error::class.simpleName}",
+                )
+                if (runAttemptCount + 1 >= MAX_ATTEMPTS) Result.failure() else Result.retry()
             },
         )
     }
@@ -33,7 +37,7 @@ class DeviceStateCaptureWorker(
         /** Unique name, so repeated commands collapse instead of queueing duplicates. */
         const val UNIQUE_WORK_NAME = "fcm_capture_device_state"
 
-        private const val TAG = "RemoteCommand"
+        private const val TAG = "FCM/Capture"
         private const val MAX_ATTEMPTS = 3
     }
 }

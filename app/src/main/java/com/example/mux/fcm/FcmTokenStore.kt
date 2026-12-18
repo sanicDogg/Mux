@@ -34,7 +34,7 @@ class FcmTokenStore(context: Context) {
     fun current(): String? = prefs.getString(KEY_TOKEN, null)
 
     fun save(token: String) {
-        prefs.edit { putString(KEY_TOKEN, token) }
+        prefs.edit(commit = true) { putString(KEY_TOKEN, token) }
     }
 
     /**
