@@ -213,6 +213,11 @@
     <string name="settings_server_url_placeholder">http://192.168.1.100:8080/api/pushes</string>
     <string name="settings_api_key_label">API Key / Header Token</string>
     <string name="settings_api_key_placeholder">Optional secret authorization token</string>
+    <string name="settings_fcm_token_endpoint_format">FCM token sync: %1$s</string>
+    <string name="settings_fcm_token_endpoint_no_key_format">FCM token sync: %1$s (no API key)</string>
+    <string name="settings_fcm_token_endpoint_unresolved">FCM token sync: set a target endpoint to derive the URL</string>
+    <string name="settings_fcm_token_endpoint_missing_key">Set an API key so the token sync is authorized.</string>
+    <string name="settings_fcm_token_send_now">Send now</string>
     <string name="settings_save_server_config">Save Server Config</string>
     <string name="acc_save_settings">Save settings</string>
     <string name="acc_clear_server_url">Clear endpoint URL</string>

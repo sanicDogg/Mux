@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -22,8 +23,10 @@ import com.example.mux.process.model.ProcessStatus
 import com.example.mux.process.model.ProcessTag
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +67,9 @@ class ProcessServerService : Service() {
     @Volatile
     private var isForeground = false
 
+    /** Per-tag startup watchdogs, so a repeat request replaces rather than stacks them. */
+    private val watchdogs: MutableMap<ProcessTag, Job> = Collections.synchronizedMap(mutableMapOf<ProcessTag, Job>())
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -92,9 +98,11 @@ class ProcessServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_SERVER -> {
-                hosted.add(intent.processTag() ?: ProcessTag.RCLONE)
+                val tag = intent.processTag() ?: ProcessTag.RCLONE
+                hosted.add(tag)
                 // Must be promoted within ~5s of startForegroundService().
                 goForeground(buildNotification(processManager.processStatuses.value))
+                watchStartup(tag)
             }
 
             ACTION_STOP_PROCESS -> {
@@ -126,6 +134,7 @@ class ProcessServerService : Service() {
         // Safety net: never leave an orphaned child holding the SFTP port after the
         // service is torn down (swipe-away, system reclaim, app upgrade).
         processManager.stopAllProcessesAsync()
+        cancelWatchdogs()
         hosted.clear()
         everRan.clear()
         isForeground = false
@@ -133,8 +142,40 @@ class ProcessServerService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * Releases the foreground when [tag] never actually starts.
+     *
+     * `ACTION_START_SERVER` only *requests* that this service host a tag — it cannot start the
+     * child itself. Without this, a request whose spawn failed (denied permission, missing
+     * binary, rejected config) leaves `hosted` non-empty forever, so the teardown in the status
+     * collector never fires and the notification sticks on "Starting…". The everRan-based
+     * crash detection cannot help here either: the process never ran, so it can never disappear.
+     */
+    private fun watchStartup(tag: ProcessTag) {
+        cancelWatchdog(tag)
+        watchdogs[tag] = serviceScope.launch {
+            delay(STARTUP_GRACE_MS)
+            if (processManager.processStatuses.value[tag]?.isRunning == true) return@launch
+
+            Log.w(TAG, "$tag never started; releasing the foreground")
+            hosted.remove(tag)
+            if (isForeground && hosted.isEmpty()) teardown()
+        }
+    }
+
+    private fun cancelWatchdog(tag: ProcessTag) {
+        watchdogs.remove(tag)?.cancel()
+    }
+
+    private fun cancelWatchdogs() {
+        val pending = synchronized(watchdogs) { watchdogs.values.toList() }
+        pending.forEach { it.cancel() }
+        watchdogs.clear()
+    }
+
     private fun teardown() {
         isForeground = false
+        cancelWatchdogs()
         hosted.clear()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
@@ -218,6 +259,10 @@ class ProcessServerService : Service() {
             ?.let { name -> ProcessTag.entries.firstOrNull { it.name == name } }
 
     companion object {
+        private const val TAG = "ProcessServer"
+
+        private const val STARTUP_GRACE_MS = 15_000L
+
         const val ACTION_START_SERVER = "com.example.mux.action.START_SERVER"
         const val ACTION_STOP_ALL = "com.example.mux.action.STOP_SERVER"
         const val ACTION_STOP_PROCESS = "com.example.mux.action.STOP_PROCESS"
