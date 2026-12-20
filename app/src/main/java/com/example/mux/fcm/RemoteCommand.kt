@@ -21,7 +21,9 @@ sealed interface RemoteCommand {
     fun toData(): Map<String, String>
 
     data object Ping : RemoteCommand {
-        override fun toData(): Map<String, String> = mapOf(KEY_COMMAND to CMD_PING)
+        const val NAME = "ping"
+
+        override fun toData(): Map<String, String> = mapOf(KEY_COMMAND to NAME)
     }
 
     data object CaptureDeviceState : RemoteCommand {
@@ -49,7 +51,7 @@ sealed interface RemoteCommand {
         /** Returns null when the payload is not a command this build understands. */
         fun from(data: Map<String, String>): RemoteCommand? =
             when (data[KEY_COMMAND]?.trim()?.lowercase()) {
-                CMD_PING -> Ping
+                Ping.NAME -> Ping
                 CMD_CAPTURE_DEVICE_STATE -> CaptureDeviceState
                 CMD_STOP_ALL -> StopAllServers
                 CMD_START_SERVER -> processTag(data[KEY_PARAM])?.let(::StartServer)
@@ -65,22 +67,23 @@ sealed interface RemoteCommand {
 }
 
 /**
- * `true` for the commands that start or stop a server process.
+ * `true` for the commands [RemoteCommandWorker] executes.
  *
- * These are the only ones deferred to a worker: [RemoteCommand.Ping] is a log line and
- * [RemoteCommand.CaptureDeviceState] has its own worker, so neither belongs in the same
- * unique-work slot.
+ * The server commands qualify because they spawn processes. [RemoteCommand.Ping] qualifies
+ * because acknowledging it is a network POST, which has no business blocking the messaging
+ * callback's ~20s budget. [RemoteCommand.CaptureDeviceState] keeps its own worker, so it never
+ * shares one of these unique-work slots.
  */
-internal val RemoteCommand.isServerCommand: Boolean
+internal val RemoteCommand.isDeferredToWorker: Boolean
     get() = when (this) {
-        RemoteCommand.Ping, RemoteCommand.CaptureDeviceState -> false
+        RemoteCommand.CaptureDeviceState -> false
+        RemoteCommand.Ping,
         RemoteCommand.StopAllServers,
         is RemoteCommand.StartServer,
         is RemoteCommand.StopServer,
         -> true
     }
 
-private const val CMD_PING = "ping"
 private const val CMD_CAPTURE_DEVICE_STATE = "capture_device_state"
 private const val CMD_STOP_ALL = "stop_all"
 private const val CMD_START_SERVER = "start_server"

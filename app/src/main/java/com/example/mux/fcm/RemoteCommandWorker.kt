@@ -3,8 +3,10 @@ package com.example.mux.fcm
 import android.content.Context
 import android.util.Log
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -50,30 +52,51 @@ class RemoteCommandWorker(
         }
 
         val app = applicationContext as MuxApplication
-        val commands = RemoteServerCommands(
-            serverHost = ServiceBackedServerHost(app),
-            rcloneProcessController = app.rcloneProcessController,
-            rsyncDaemonController = app.rsyncDaemonController,
-            tunaProcessController = app.tunaProcessController,
-            configManager = app.rcloneConfigManager,
-            logRepository = app.processLogRepository,
-            isLocalNetworkGranted = { LocalNetworkAccess.isGranted(app) },
-        )
 
         val outcome = when (command) {
-            is RemoteCommand.StartServer -> commands.start(command.tag)
-            is RemoteCommand.StopServer -> commands.stop(command.tag)
-            RemoteCommand.StopAllServers -> commands.stopAll()
-            // Only server commands are enqueued here; anything else is a caller error.
-            RemoteCommand.Ping, RemoteCommand.CaptureDeviceState -> {
-                Log.w(TAG, "Ignoring non-server command $command")
+            RemoteCommand.Ping -> {
+                val acknowledgement = PingAcknowledgement(
+                    dataForwarder = app.dataForwarder,
+                    settingsRepository = app.settingsRepository,
+                )
+                acknowledgement.send()
+            }
+
+            RemoteCommand.CaptureDeviceState -> {
+                // Has its own worker (DeviceStateCaptureWorker); enqueueing it here is a caller bug.
+                Log.w(TAG, "Ignoring non-deferred command $command")
                 return Result.failure()
+            }
+
+            else -> {
+                val commands = RemoteServerCommands(
+                    serverHost = ServiceBackedServerHost(app),
+                    rcloneProcessController = app.rcloneProcessController,
+                    rsyncDaemonController = app.rsyncDaemonController,
+                    tunaProcessController = app.tunaProcessController,
+                    configManager = app.rcloneConfigManager,
+                    logRepository = app.processLogRepository,
+                    isLocalNetworkGranted = { LocalNetworkAccess.isGranted(app) },
+                )
+
+                when (command) {
+                    is RemoteCommand.StartServer -> commands.start(command.tag)
+                    is RemoteCommand.StopServer -> commands.stop(command.tag)
+                    RemoteCommand.StopAllServers -> commands.stopAll()
+                    // Every remaining case was handled above.
+                    RemoteCommand.Ping, RemoteCommand.CaptureDeviceState ->
+                        error("unreachable: handled above")
+                }
             }
         }
 
         return when (outcome) {
             is ServerCommandResult.Done -> {
-                Log.i(TAG, "Remote $command succeeded: ${outcome.detail}")
+                if (command == RemoteCommand.Ping) {
+                    Log.i(TAG, "Ping acknowledged: ${outcome.detail}")
+                } else {
+                    Log.i(TAG, "Remote $command succeeded: ${outcome.detail}")
+                }
                 Result.success()
             }
 
@@ -100,6 +123,15 @@ class RemoteCommandWorker(
 
         /** Suffix for [RemoteCommand.StopAllServers], which no single tag owns. */
         const val UNIQUE_WORK_NAME_ALL = "${UNIQUE_WORK_PREFIX}_ALL"
+
+        /**
+         * Suffix for [RemoteCommand.Ping].
+         *
+         * Ping needs its own slot: without it, the `else` branch would file every acknowledgement
+         * under [UNIQUE_WORK_NAME_ALL], where `ExistingWorkPolicy.REPLACE` would let a ping cancel
+         * a pending `stop_all` — and a `stop_all` cancel a pending acknowledgement.
+         */
+        const val UNIQUE_WORK_NAME_PING = "${UNIQUE_WORK_PREFIX}_PING"
 
         private const val TAG = "FCM/Worker"
         private const val MAX_ATTEMPTS = 3
@@ -128,6 +160,17 @@ class RemoteCommandWorker(
             }
 
             val request = OneTimeWorkRequestBuilder<RemoteCommandWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(
+                            if (command == RemoteCommand.Ping) {
+                                NetworkType.CONNECTED
+                            } else {
+                                NetworkType.NOT_REQUIRED
+                            },
+                        )
+                        .build(),
+                )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .setInputData(workDataOf(*command.toData().toWorkData()))
                 .build()
@@ -145,6 +188,7 @@ class RemoteCommandWorker(
         private fun uniqueWorkNameFor(command: RemoteCommand): String = when (command) {
             is RemoteCommand.StartServer -> uniqueWorkName(command.tag)
             is RemoteCommand.StopServer -> uniqueWorkName(command.tag)
+            RemoteCommand.Ping -> UNIQUE_WORK_NAME_PING
             else -> UNIQUE_WORK_NAME_ALL
         }
 

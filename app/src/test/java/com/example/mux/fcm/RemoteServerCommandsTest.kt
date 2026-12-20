@@ -130,11 +130,14 @@ class RemoteServerCommandsTest {
     }
 
     @Test
-    fun testNonServerCommandsAreNotRoutedToTheWorker() {
-        assertTrue(!RemoteCommand.Ping.isServerCommand)
-        assertTrue(!RemoteCommand.CaptureDeviceState.isServerCommand)
-        assertTrue(RemoteCommand.StartServer(ProcessTag.RSYNC).isServerCommand)
-        assertTrue(RemoteCommand.StopAllServers.isServerCommand)
+    fun testOnlyStateCaptureKeepsItsOwnWorker() {
+        // Ping is deferred because acknowledging it is an HTTP POST; the server commands are
+        // deferred because they spawn processes. Device-state capture has DeviceStateCaptureWorker.
+        assertTrue("ping must be acknowledged off the messaging callback",
+            RemoteCommand.Ping.isDeferredToWorker)
+        assertTrue(!RemoteCommand.CaptureDeviceState.isDeferredToWorker)
+        assertTrue(RemoteCommand.StartServer(ProcessTag.RSYNC).isDeferredToWorker)
+        assertTrue(RemoteCommand.StopAllServers.isDeferredToWorker)
     }
 
     // --- unique work keys ----------------------------------------------------------------
@@ -156,6 +159,19 @@ class RemoteServerCommandsTest {
         assertTrue(
             "stop_all must not share a slot with a per-tag chain",
             RemoteCommandWorker.UNIQUE_WORK_NAME_ALL !in tagKeys,
+        )
+    }
+
+    @Test
+    fun testPingKeyIsDistinctFromStopAllAndEveryTag() {
+        // A shared slot would let ExistingWorkPolicy.REPLACE have a ping cancel a pending
+        // stop_all, or a stop_all cancel a pending acknowledgement.
+        val otherKeys = ProcessTag.entries.map { RemoteCommandWorker.uniqueWorkName(it) } +
+            RemoteCommandWorker.UNIQUE_WORK_NAME_ALL
+
+        assertTrue(
+            "ping must not share a slot with stop_all or a tag",
+            RemoteCommandWorker.UNIQUE_WORK_NAME_PING !in otherKeys,
         )
     }
 

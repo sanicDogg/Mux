@@ -21,7 +21,7 @@ import com.google.firebase.messaging.RemoteMessage
  *
  * This class does only the two things that are bound to the messaging callback:
  * promoting the foreground service, and enqueueing the work. Everything slow or
- * retryable happens in a worker.
+ * retryable happens in a worker — including acknowledging a `ping`, which is an HTTP POST.
  */
 class RemoteCommandService : FirebaseMessagingService() {
 
@@ -63,13 +63,13 @@ class RemoteCommandService : FirebaseMessagingService() {
 
     private fun execute(command: RemoteCommand) {
         when {
-            command == RemoteCommand.Ping -> Log.i(TAG, "Ping acknowledged")
-
-            // Long-running or IO-bound work goes to WorkManager: the service can be
-            // torn down at any moment, but the work request survives.
             command == RemoteCommand.CaptureDeviceState -> enqueueCapture()
 
-            command.isServerCommand -> {
+            // Long-running or IO-bound work goes to WorkManager: the service can be
+            // torn down at any moment, but the work request survives. Ping belongs here too,
+            // because acknowledging it is a network POST that the ~20s messaging budget
+            // cannot be trusted to absorb.
+            command.isDeferredToWorker -> {
                 if (command is RemoteCommand.StartServer) {
                     runCatching { serverHost.start(command.tag) }
                         .onFailure { error ->
